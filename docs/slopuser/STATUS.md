@@ -13,10 +13,10 @@ Only verified facts, current state only: replace outdated text, do not add a log
 ### slopuser
 
 - **State:** SYSTEM-TESTED
-- **Implemented:** `slopuser` add/del users and groups, lock/unlock, PBKDF2 password set (prompted and hashed before the lock), `check` (every problem as `FILE:LINE: REASON`, D-077) and `repair`; every new file validated with the readers' parser before it is published (D-077); atomic `fsync`+rename writes under `flock` with a 10 s waiter limit and deferred termination signals; multi-file edits committed through an intent record and finished by the next locked edit, stale temporary files removed (D-083); successful `slopuser passwd` resets the target `/etc/.slopuser.attempts` record and malformed attempt state refuses the change (D-194); the ID of a deleted user or group is not given again (slopuser-001); duplicate UID/GID and primary-group protections; passwords and hashes wiped (D-082); test binary with `--root` and fault hooks that the audit of the installed binary rejects (D-083)
+- **Implemented:** `slopuser` add/del users and groups, lock/unlock, PBKDF2 password set (prompted and hashed before the lock), `check` (every problem as `FILE:LINE: REASON`, D-077) and `repair`; every new file validated with the readers' parser before it is published (D-077); atomic `fsync`+rename writes under `flock` with a 10 s waiter limit and deferred termination signals; multi-file edits committed through an intent record and finished by the next locked edit, stale temporary files removed (D-083); successful `slopuser passwd` resets the target `/etc/.slopuser.attempts` record and malformed attempt state refuses the change (D-194); the ID of a deleted user or group is not given again (slopuser-001), nor is their home directory given to a new user of the same name (slopuser-002); duplicate UID/GID and primary-group protections; passwords and hashes wiped (D-082); test binary with `--root` and fault hooks that the audit of the installed binary rejects (D-083)
 - **Missing:** a real disk-full run
 - **Builds:** ok 2026-12-05 (ELF audits)
-- **Tests:** `slopuser-test` host suite in the regular and UBSan-trap test builds: users, groups, password hash, lock/unlock, duplicate names/UIDs/GIDs and a second uid/gid 0, root/primary-gid/group-gid-0 deletion refusal, held-`flock` contention, modes, read-only `/etc`, exact 4 KiB line and rejection above it, injected-`ENOSPC` add and delete that change nothing, `add`/`del` killed at every staging and rename step, a failed directory fsync before and after the commit point, lock wait limit, missing-user `passwd`/lock/unlock, attempt-record reset and malformed-state refusal, new IDs after a deletion and a damaged record of them, exact production non-root diagnostic and the usage text's exit status 143; `libc-test` also covers the 4 KiB parser boundary and 256/257-group lists; the Stage 6 #9 boot-1 root session creates bob (uid 1001) and sets his password on ext4; reports in `build/reports/`
+- **Tests:** `slopuser-test` host suite in the regular and UBSan-trap test builds: users, groups, password hash, lock/unlock, duplicate names/UIDs/GIDs and a second uid/gid 0, root/primary-gid/group-gid-0 deletion refusal, held-`flock` contention, modes, read-only `/etc`, exact 4 KiB line and rejection above it, injected-`ENOSPC` add and delete that change nothing, `add`/`del` killed at every staging and rename step, a failed directory fsync before and after the commit point, lock wait limit, missing-user `passwd`/lock/unlock, attempt-record reset and malformed-state refusal, new IDs after a deletion and a damaged record of them, an existing home directory of another ID, exact production non-root diagnostic and the usage text's exit status 143; `libc-test` also covers the 4 KiB parser boundary and 256/257-group lists; the Stage 6 #9 boot-1 root session creates bob (uid 1001) and sets his password on ext4; reports in `build/reports/`
 - **Known problems:** a home directory created by an `add` killed before its commit stays; a committed change interrupted by a kill or a failed fsync stays pending (consistent, `check` exits 1) until the next locked edit (D-083); `ENOSPC` and fsync failures are injected, not a full or failing disk; test build only for `--root`
 
 ### getty/login
@@ -107,10 +107,9 @@ Only verified facts, current state only: replace outdated text, do not add a log
 
 ## Next tasks
 
-1. Move to its own repository together with `slopauth`
-   ([the steps](https://github.com/Slopinux/slopinux/blob/main/docs/DECENTRALIZATION.md#moving-a-component), D-282). The files are ready; the first release there
-   is 0.1.1. It needs a review of its own, because the programs check passwords. The recipe can be built when
-   `slopcrypto`'s package is in the channel. Nobody has created the repository yet.
+1. The first release from this repository, 0.1.1. The recipe can be built when `slopcrypto`'s package is in the
+   channel. Then Slopinux/slopinux takes the package
+   ([the steps](https://github.com/Slopinux/slopinux/blob/main/docs/DECENTRALIZATION.md#moving-a-component), D-282).
 2. A full independent review before `passwd` is called production-ready (D-048, D-059).
    It should cover the D-196 signal protection, the attempt state's fail-closed and
    wall-clock limits (D-194), the `slop.rescue` boot (D-077) and the refused shadow

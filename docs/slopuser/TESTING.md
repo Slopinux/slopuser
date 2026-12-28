@@ -224,7 +224,9 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](https://g
     password and changes the user's own;
   - `getty` refuses to run without a terminal;
   - after the user and the group are deleted, the next user gets another ID, and the old home directory
-    is not theirs (#586).
+    is not theirs (#586);
+  - a new user with the deleted one's name is refused, and nothing changes. With the old IDs they get the
+    directory and its files back. An empty directory of root is no obstacle (slopuser-002).
 
 ## Suites that stay in Slopinux/slopinux
 
