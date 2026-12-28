@@ -165,9 +165,8 @@ const char *auth_attempt_error_text(int error);
 
 /* The writer of passwd, group and shadow (D-077, D-083). `root` is the directory of the files. */
 
-/* strerror(), except that the EINVAL of a refused (invalid) database write is
- * explained as "refusing to write an invalid database: FILE:LINE: REASON" and the
- * ETIMEDOUT of a lock that stayed busy names the lock. */
+/* strerror(), except where the last failed function here has explained this errno value:
+ * for example "refusing to write an invalid database: FILE:LINE: REASON" for EINVAL. */
 const char *db_strerror(int error);
 /* What db_lock() repaired before returning (D-083). */
 struct db_recovery {
@@ -197,7 +196,9 @@ int db_parse_uint(const char *text, unsigned long max, unsigned long *value);
 int db_etc_path(char *out, size_t size, const char *root, const char *name);
 
 int db_user_exists(const char *root, const char *name);
-int db_add_user(const char *root, const char *name, uid_t uid, gid_t gid,
+/* `ids_named`: root named the IDs. Then an existing home directory of this user ID is taken
+ * over with its files; otherwise only an empty one is (slopuser-002). */
+int db_add_user(const char *root, const char *name, uid_t uid, gid_t gid, int ids_named,
                 const char *gecos, const char *home, const char *shell);
 int db_del_user(const char *root, const char *name);
 int db_add_group(const char *root, const char *name, gid_t gid);

@@ -188,7 +188,7 @@ static int command_add(const char *root, int argc, char **argv)
         fprintf(stderr, "%s: name too long\n", program);
         return 2;
     }
-    if (db_add_user(root, name, uid, gid, name, home, "/bin/slopsh") != 0) {
+    if (db_add_user(root, name, uid, gid, argc == 4, name, home, "/bin/slopsh") != 0) {
         fprintf(stderr, "%s: cannot add %s: %s\n", program, name, db_strerror(errno));
         return 1;
     }

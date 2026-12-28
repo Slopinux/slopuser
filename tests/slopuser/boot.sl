@@ -149,6 +149,40 @@ contains "the letter" "$(cat /home/alice/letter)" "old secret"
 mkdir /home/carol
 contains "slopuser add" "$(slopuser add carol)" "added carol (uid 1002, gid 1002)"
 is /home/carol 0755 1002 1002
+
+# After del without groupdel the message names the group.
+contains "slopuser add" "$(slopuser add dora)" "added dora (uid 1003, gid 1003)"
+echo "dora's secret" >/home/dora/letter
+slopuser del dora
+if said=$(slopuser add dora 2>&1); then
+    fail "a new dora was added beside the old group: $said"
+fi
+contains "slopuser add" "$said" "there is already a group dora with the ID 1003; delete it with slopuser groupdel dora, or keep it with slopuser add dora UID 1003"
+slopuser groupdel dora
+# An account that slopuser 0.1.0 deleted is not in the record. Then the new user gets the old ID, but not the
+# old directory.
+rm /etc/.slopuser.ids
+if said=$(slopuser add dora 2>&1); then
+    fail "a new dora with the old ID got the home directory of the deleted one: $said"
+fi
+contains "slopuser add" "$said" "/home/dora belongs to user 1003 already and is not empty; move it away, or give it back with its own IDs: slopuser add dora 1003 1003"
+if grep -q -F 'dora:' /etc/passwd; then
+    fail "the refused dora is in /etc/passwd"
+fi
+is /home/dora 0700 1003 1003
+contains "slopuser add" "$(slopuser add dora 1003 1003)" "added dora (uid 1003, gid 1003)"
+contains "dora's letter" "$(cat /home/dora/letter)" "dora's secret"
+# A directory that root has filled: the two commands of the message work.
+mkdir /home/erin
+echo "welcome" >/home/erin/hello
+if said=$(slopuser add erin 2>&1); then
+    fail "erin got a directory of root with files: $said"
+fi
+contains "slopuser add" "$said" "chown 1004:1004 /home/erin, then slopuser add erin 1004 1004"
+is /home/erin 0755 0 0
+chown 1004:1004 /home/erin
+contains "slopuser add" "$(slopuser add erin 1004 1004)" "added erin (uid 1004, gid 1004)"
+is /home/erin 0755 1004 1004
 slopuser check
 for file in /etc/*.tmp* /etc/.slopuser.intent*; do
     [ ! -e "$file" ] || fail "$file is left"
