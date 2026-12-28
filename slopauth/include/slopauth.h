@@ -185,8 +185,8 @@ int db_lock(const char *root, struct db_recovery *recovery);
  * interrupted one. No lock file means no edit ever ran: 0 without a lock. */
 int db_lock_shared(const char *root);
 void db_unlock(void);
-/* Report the files an interrupted edit left in `root` (call with a lock held). Returns
- * the number reported, or -1. */
+/* Report the files an interrupted edit left in `root`, and a record of used IDs that cannot
+ * be used (slopuser-001). Call it with a lock held. Returns the number reported, or -1. */
 typedef void (*db_leftover_fn)(void *context, const char *path, const char *reason);
 long db_check_leftovers(const char *root, db_leftover_fn report, void *context);
 
@@ -200,13 +200,17 @@ int db_user_exists(const char *root, const char *name);
  * over with its files; otherwise only an empty one is (slopuser-002). */
 int db_add_user(const char *root, const char *name, uid_t uid, gid_t gid, int ids_named,
                 const char *gecos, const char *home, const char *shell);
+/* These two record the deleted IDs first. */
 int db_del_user(const char *root, const char *name);
-int db_add_group(const char *root, const char *name, gid_t gid);
 int db_del_group(const char *root, const char *name);
+int db_add_group(const char *root, const char *name, gid_t gid);
 int db_set_shadow(const char *root, const char *name, const char *hash);
 int db_lock_user(const char *root, const char *name);
 int db_unlock_user(const char *root, const char *name);
-int db_next_uid(const char *root, uid_t *uid);
-int db_next_gid(const char *root, gid_t *gid);
+/* An automatic ID: one more than the highest that is in use or in the record of the IDs of
+ * deleted users and groups, /etc/.slopuser.ids (slopuser-001). If none is left, the
+ * explanation ends with `way_out`. */
+int db_next_uid(const char *root, const char *way_out, uid_t *uid);
+int db_next_gid(const char *root, const char *way_out, gid_t *gid);
 
 #endif

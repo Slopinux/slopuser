@@ -174,7 +174,9 @@ static int command_add(const char *root, int argc, char **argv)
         }
         gid = (gid_t)value;
     } else {
-        if (db_next_uid(root, &uid) != 0 || db_next_gid(root, &gid) != 0) {
+        static const char way_out[] = "name the IDs: slopuser add NAME UID GID";
+
+        if (db_next_uid(root, way_out, &uid) != 0 || db_next_gid(root, way_out, &gid) != 0) {
             fprintf(stderr, "%s: cannot choose uid/gid: %s\n", program,
                     db_strerror(errno));
             return 1;
@@ -311,7 +313,7 @@ static int command_groupadd(const char *root, int argc, char **argv)
             return 2;
         }
         gid = (gid_t)value;
-    } else if (db_next_gid(root, &gid) != 0) {
+    } else if (db_next_gid(root, "name the ID: slopuser groupadd NAME GID", &gid) != 0) {
         fprintf(stderr, "%s: cannot choose gid: %s\n", program,
                 db_strerror(errno));
         return 1;

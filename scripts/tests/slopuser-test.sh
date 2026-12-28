@@ -468,7 +468,7 @@ $1" ] || [ "$(stat -c %a "$IDS/.slopuser.ids")" != 600 ]; then
 says 0 'added alice (uid 1000, gid 1000)' add alice
 [ ! -e "$IDS/.slopuser.ids" ] || fail "there is a record of used IDs before anything was deleted"
 says 0 'deleted alice' del alice
-record_is '1000 999'
+record_is '1000 1000'
 says 0 'deleted group alice' groupdel alice
 record_is '1000 1000'
 says 0 'added bob (uid 1001, gid 1001)' add bob
@@ -476,7 +476,7 @@ says 0 'deleted bob' del bob
 says 0 'added carol (uid 1002, gid 1002)' add carol
 says 0 'added alice (uid 1000, gid 1000)' add alice 1000 1000
 says 0 'deleted alice' del alice
-record_is '1001 1000'
+record_is '1001 1001'
 says 0 'added group staff (gid 1003)' groupadd staff
 says 0 'deleted group staff' groupdel staff
 says 0 'added group staff (gid 1004)' groupadd staff
@@ -611,6 +611,14 @@ export SLOPUSER_TEST_HOME_UID=1700 SLOPUSER_TEST_HOME_GID=1800
 says 0 'added carl (uid 1700, gid 1800)' add carl 1700 1800
 unset SLOPUSER_TEST_HOME_UID SLOPUSER_TEST_HOME_GID
 
+# del also records the primary group ID if there is no group with it.
+fresh lost-group
+printf 'hand:x:1000:1005:hand:/home/hand:/bin/slopsh\n' >>"$IDS/passwd"
+printf 'hand:!:19000:0:99999:7:::\n' >>"$IDS/shadow"
+says 0 'deleted hand' del hand
+record_is '1000 1005'
+says 0 'added next (uid 1001, gid 1006)' add next
+
 IDS=$KEPT_IDS
 # A record that slopuser did not write is refused, and nothing changes.
 cp -p "$IDS/.slopuser.ids" "$SCRATCH/ids.good" || exit 1
@@ -628,15 +636,21 @@ for text in '' 'garbage\n' 'slopuser-ids 1\n' 'slopuser-ids 2\n1000 1000\n' 'slo
 done
 rm -f "$IDS/.slopuser.ids"
 ln -s "$SCRATCH/ids.good" "$IDS/.slopuser.ids"
-says 1 "$IDS/.slopuser.ids: " add dave
-says 1 "$IDS/.slopuser.ids: " del carol
+for command in 'add dave' 'groupadd dave' 'del carol' 'groupdel staff' check; do
+    # shellcheck disable=SC2086
+    says 1 "$IDS/.slopuser.ids: a link, which slopuser never makes; remove it if no files of deleted users and groups are left" $command
+done
 rm -f "$IDS/.slopuser.ids"
 if ! cmp -s "$IDS/passwd" "$SCRATCH/ids.passwd" || ! cmp -s "$IDS/group" "$SCRATCH/ids.group"; then
     fail "a refused edit changed the database"
 fi
 # No ID is left after the highest one.
 printf 'slopuser-ids 1\n4294967294 1000\n' >"$IDS/.slopuser.ids"
-says 1 'cannot choose uid/gid' add dave
+left="is left: 4294967294, the highest possible one, is in use, or was used and is in $IDS/.slopuser.ids"
+says 1 "cannot choose uid/gid: no automatic user ID $left; name the IDs: slopuser add NAME UID GID" add dave
+printf 'slopuser-ids 1\n1000 4294967294\n' >"$IDS/.slopuser.ids"
+says 1 "cannot choose uid/gid: no automatic group ID $left; name the IDs: slopuser add NAME UID GID" add dave
+says 1 "cannot choose gid: no automatic group ID $left; name the ID: slopuser groupadd NAME GID" groupadd dave
 says 0 'added dave (uid 2000, gid 2000)' add dave 2000 2000
 if run passwd ghost <<EOF
 secret
@@ -971,7 +985,7 @@ rm -f "$ETC/.slopuser.ids"
 SLOPUSER_TEST_KILL_AT=renamed:.slopuser.ids "$BIN" --root "$ETC" del crash >>"$log" 2>&1
 status=$?
 if [ "$status" -ne 137 ] || ! db_unchanged || [ -n "$(leftovers)" ] || ! run check ||
-        [ "$(tail -n 1 "$ETC/.slopuser.ids")" != "3700 999" ]; then
+        [ "$(tail -n 1 "$ETC/.slopuser.ids")" != "3700 3700" ]; then
     fail "del killed at renamed:.slopuser.ids (status $status): $(cat "$ETC/.slopuser.ids")"
 fi
 

@@ -183,6 +183,24 @@ is /home/erin 0755 0 0
 chown 1004:1004 /home/erin
 contains "slopuser add" "$(slopuser add erin 1004 1004)" "added erin (uid 1004, gid 1004)"
 is /home/erin 0755 1004 1004
+
+# A record of used IDs that others could write is not believed, and the message says when it may go.
+slopuser groupadd staff
+slopuser groupdel staff
+is /etc/.slopuser.ids 0600 0 0
+advice="/etc/.slopuser.ids: not safe: it must belong to root, be writable only by root and have one link; remove it if no files of deleted users and groups are left"
+chmod 666 /etc/.slopuser.ids
+if said=$(slopuser add frank 2>&1); then
+    fail "slopuser believes a record that everybody can write: $said"
+fi
+contains "slopuser add" "$said" "$advice"
+chmod 600 /etc/.slopuser.ids
+chown 1000:1000 /etc/.slopuser.ids
+if said=$(slopuser check 2>&1); then
+    fail "slopuser check accepts a record that belongs to a user: $said"
+fi
+contains "slopuser check" "$said" "$advice"
+chown 0:0 /etc/.slopuser.ids
 slopuser check
 for file in /etc/*.tmp* /etc/.slopuser.intent*; do
     [ ! -e "$file" ] || fail "$file is left"

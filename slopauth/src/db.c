@@ -216,7 +216,7 @@ fail:
  * SLOPUSER_TEST_TERM_AT=STEP sends it SIGTERM and SLOPUSER_TEST_STOP_AT=STEP sends it
  * SIGSTOP, when an edit reaches STEP: "staged:FILE" (the new FILE is written and
  * fsynced under its temporary name) or "renamed:FILE" (FILE was replaced and the
- * directory fsynced). FILE is passwd, shadow, group or .slopuser.intent. The crash
+ * directory fsynced). FILE is passwd, shadow, group, .slopuser.intent or .slopuser.ids. The crash
  * tests stop an edit between any two steps; the stop shows what a caller who stops
  * its own passwd while it holds the lock does to everyone else.
  */
@@ -243,9 +243,9 @@ static void test_step(const char *step, const char *path)
 
 /*
  * Test builds only: SLOPUSER_TEST_FAIL_SYNC=WHAT makes the directory fsync after WHAT
- * fail with EIO: FILE (passwd, shadow, group or .slopuser.intent) for the fsync that
- * follows renaming FILE into place, "staged" for the fsync that follows staging the
- * files of a multi-file change. The file system is not touched by the failure.
+ * fail with EIO: FILE (as for test_step()) for the fsync that follows renaming FILE
+ * into place, "staged" for the fsync that follows staging the files of a multi-file
+ * change. The file system is not touched by the failure.
  */
 static int test_sync_fails(const char *what)
 {
@@ -1189,10 +1189,22 @@ invalid:
     return -1;
 }
 
+#define DB_IDS_REMOVE "; remove it if no files of deleted users and groups are left"
+
+/* What is wrong with the record, for an error of read_ids(). */
 static const char *ids_reason(int error)
 {
-    return error == EINVAL ? "not as slopuser writes it; remove it if no files of deleted "
-                             "users and groups are left" : strerror(error);
+    switch (error) {
+    case EINVAL:
+        return "not as slopuser writes it" DB_IDS_REMOVE;
+    case ELOOP:
+        return "a link, which slopuser never makes" DB_IDS_REMOVE;
+    case EPERM:
+        return "not safe: it must belong to root, be writable only by root and have one link"
+               DB_IDS_REMOVE;
+    default:
+        return strerror(error);
+    }
 }
 
 /* The path of the record in `path`, and what is in it. */
@@ -1484,7 +1496,18 @@ int db_group_exists(const char *root, const char *name)
     return result;
 }
 
-int db_next_uid(const char *root, uid_t *value)
+/* There is no automatic ID after the highest possible one. `way_out` is what root can do. */
+static int no_id_left(const char *root, const char *kind, const char *way_out)
+{
+    (void)snprintf(explanation, sizeof explanation,
+                   "no automatic %s ID is left: 4294967294, the highest possible one, is in use, "
+                   "or was used and is in %s/" DB_IDS_NAME "; %s", kind, root, way_out);
+    explained = E2BIG;
+    errno = E2BIG;
+    return -1;
+}
+
+int db_next_uid(const char *root, const char *way_out, uid_t *value)
 {
     struct text_file file;
     struct used_ids ids;
@@ -1511,15 +1534,13 @@ int db_next_uid(const char *root, uid_t *value)
         line = end + 1;
     }
     free(file.data);
-    if (maximum >= 4294967294UL) {
-        errno = E2BIG;
-        return -1;
-    }
+    if (maximum >= 4294967294UL)
+        return no_id_left(root, "user", way_out);
     *value = (uid_t)(maximum + 1);
     return 0;
 }
 
-int db_next_gid(const char *root, gid_t *value)
+int db_next_gid(const char *root, const char *way_out, gid_t *value)
 {
     struct text_file file;
     struct used_ids ids;
@@ -1546,10 +1567,8 @@ int db_next_gid(const char *root, gid_t *value)
         line = end + 1;
     }
     free(file.data);
-    if (maximum >= 4294967294UL) {
-        errno = E2BIG;
-        return -1;
-    }
+    if (maximum >= 4294967294UL)
+        return no_id_left(root, "group", way_out);
     *value = (gid_t)(maximum + 1);
     return 0;
 }
@@ -2265,6 +2284,7 @@ int db_del_user(const char *root, const char *name)
     char *line;
     size_t length;
     unsigned long uid;
+    unsigned long gid;
     int committed = 0;
     int result = -1;
 
@@ -2284,7 +2304,8 @@ int db_del_user(const char *root, const char *name)
         errno = ENOENT;
         goto fail;
     }
-    if (field_is_uint(line, length, 2, &uid) != 0) {
+    if (field_is_uint(line, length, 2, &uid) != 0 ||
+        field_is_uint(line, length, 3, &gid) != 0) {
         errno = EINVAL;
         goto fail;
     }
@@ -2309,7 +2330,7 @@ int db_del_user(const char *root, const char *name)
     files[2].name = "group";
     files[2].contents = &group;
     files[2].mode = 0644;
-    if (remember_ids(root, uid, 0) != 0)
+    if (remember_ids(root, uid, gid) != 0)
         goto fail;
     if (commit_files(root, files, 3, &committed) != 0)
         goto fail;
