@@ -132,6 +132,23 @@ contains "slopuser add" "$(slopuser add bob)" "added bob (uid 1001, gid 1001)"
 is /home/alice 0700 1000 1000
 is /home/bob 0700 1001 1001
 is /etc/.slopuser.ids 0600 0 0
+# Nor does a new user of the same name get it (#595). Root can still give it back.
+echo "old secret" >/home/alice/letter
+if said=$(slopuser add alice 2>&1); then
+    fail "a new alice got the home directory of the deleted one: $said"
+fi
+contains "slopuser add" "$said" "/home/alice belongs to user 1000, not to the new user 1002"
+is /home/alice 0700 1000 1000
+if grep -q -F 'alice:' /etc/passwd; then
+    fail "the refused alice is in /etc/passwd"
+fi
+contains "slopuser add" "$(slopuser add alice 1000 1000)" "added alice (uid 1000, gid 1000)"
+is /home/alice 0700 1000 1000
+contains "the letter" "$(cat /home/alice/letter)" "old secret"
+# What an add that was killed early leaves behind is no obstacle: an empty directory of root.
+mkdir /home/carol
+contains "slopuser add" "$(slopuser add carol)" "added carol (uid 1002, gid 1002)"
+is /home/carol 0755 1002 1002
 slopuser check
 for file in /etc/*.tmp* /etc/.slopuser.intent*; do
     [ ! -e "$file" ] || fail "$file is left"

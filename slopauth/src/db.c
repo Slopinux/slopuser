@@ -1951,12 +1951,51 @@ struct home_change {
     gid_t old_gid;
 };
 
+/* Whether a directory of root is empty: an add that was killed before it gave the new home
+ * directory to its user leaves such a one. */
+static int is_unused_home(const char *home, const struct stat *st)
+{
+    DIR *dir;
+    struct dirent *entry;
+    int unused;
+
+    if (st->st_uid != 0)
+        return 0;
+    dir = opendir(home);
+    if (dir == NULL)
+        return 0;
+    do {
+        errno = 0;
+        entry = readdir(dir);
+    } while (entry != NULL && (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0));
+    unused = entry == NULL && errno == 0;
+    (void)closedir(dir);
+    return unused;
+}
+
+/* The home directory of a deleted user stays, and a new user must not get it (slopuser-002). */
+static int refuse_home(const char *home, const char *name, uid_t uid, const struct stat *st)
+{
+    int length = snprintf(explanation, sizeof explanation,
+                          "%s belongs to user %lu, not to the new user %lu; move it away", home,
+                          (unsigned long)st->st_uid, (unsigned long)uid);
+
+    /* add refuses the IDs of root. */
+    if (st->st_uid != 0 && st->st_gid != 0 && length > 0 && (size_t)length < sizeof explanation)
+        (void)snprintf(explanation + length, sizeof explanation - (size_t)length,
+                       ", or give it back with its own IDs: slopuser add %s %lu %lu", name,
+                       (unsigned long)st->st_uid, (unsigned long)st->st_gid);
+    explained = EEXIST;
+    errno = EEXIST;
+    return -1;
+}
+
 /*
- * Create the home directory (or adopt an existing one that is not a symlink) and give
- * it to the new account, before the account is committed: after the commit point
- * nothing can fail except publishing (D-083). The test builds cannot chown.
+ * Create the home directory, or take an existing one that already belongs to the new
+ * user, and give it to the new account, before the account is committed: after the
+ * commit point nothing can fail except publishing (D-083). The test builds cannot chown.
  */
-static int prepare_home(const char *home, uid_t uid, gid_t gid,
+static int prepare_home(const char *home, const char *name, uid_t uid, gid_t gid,
                         struct home_change *change)
 {
     struct stat st;
@@ -1967,10 +2006,24 @@ static int prepare_home(const char *home, uid_t uid, gid_t gid,
         if (errno != ENOENT || mkdir(home, 0700) != 0)
             return -1;
         change->created = 1;
-    } else if (S_ISLNK(st.st_mode)) {
-        errno = ELOOP;
+    } else if (!S_ISDIR(st.st_mode)) {
+        errno = S_ISLNK(st.st_mode) ? ELOOP : ENOTDIR;
         return -1;
     } else {
+#if defined(SLOPUSER_TEST) || defined(SLOPPASSWD_TEST)
+        /* The directory belongs to the user who runs the tests. */
+        const char *owner = getenv("SLOPUSER_TEST_HOME_UID");
+        unsigned long id = (unsigned long)uid;
+
+        if (owner != NULL && db_parse_uint(owner, 4294967294UL, &id) != 0) {
+            errno = EINVAL;
+            return -1;
+        }
+        st.st_uid = (uid_t)id;
+        st.st_gid = (gid_t)id;
+#endif
+        if (st.st_uid != uid && !is_unused_home(home, &st))
+            return refuse_home(home, name, uid, &st);
         change->old_uid = st.st_uid;
         change->old_gid = st.st_gid;
     }
@@ -2069,7 +2122,7 @@ int db_add_user(const char *root, const char *name, uid_t uid, gid_t gid,
 
     if (check_three(passwd_path, &passwd, shadow_path, &shadow, group_path, &group) != 0)
         goto fail;
-    if (prepare_home(home, uid, gid, &home_change) != 0) {
+    if (prepare_home(home, name, uid, gid, &home_change) != 0) {
         int saved = errno;
 
         undo_home(home, &home_change);

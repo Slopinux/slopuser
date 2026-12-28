@@ -676,3 +676,23 @@ D-161 scopes the last database diagnostic to the calling thread.
   Keeping the deleted name in `passwd`: every program that reads it would have to know that.
 - **Limits:** accounts that were deleted before this version are not in the record. If the highest possible ID,
   4294967294, was deleted, root must name each new ID.
+
+## slopuser-002 — A new user does not get the home directory of another ID
+
+- **Date:** 2026-12-28 · **Status:** the owner decided that `add` refuses; proposed for review.
+- **Problem:** `add` took any existing `/home/NAME` and gave it to the new user. `del` keeps the home directory, so
+  a new user with a deleted user's name could enter the old one, read what its modes allow others and delete the
+  files directly in it (slopinux#595). slopuser-001 does not prevent this: the ID is new, but not the name.
+- **Choice:** an existing home directory has to belong to the new user's ID already. Otherwise `add` changes nothing,
+  and its message names the directory, its owner and both ways out: move it away, or give it back with
+  `slopuser add NAME UID GID` and the old IDs. This replaces "an existing one is adopted" in D-083.
+- **One exception: an empty directory of root.** An `add` that is killed between making the directory and giving it
+  to the user leaves such a one. Without the exception the first setup of a computer could not be repeated after a
+  power cut. There is nothing in it to read.
+- **Not a directory:** a file in the place of the home directory is refused too. Before, `add` gave it to the user.
+- **Alternatives:** a warning only: the files are readable by then. Refusing every existing directory: root could
+  not give a user their files back.
+- **Limits:** only the directory's own owner is compared, not the files in it. A directory that root made for the
+  user and put files into, for example from a backup, must get the user's ID first (`chown`).
+  If an `add` was killed after it gave the directory to its user, and another user got that ID since, root has to
+  remove the empty directory.

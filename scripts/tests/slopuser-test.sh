@@ -468,6 +468,35 @@ says 0 'added group staff (gid 1003)' groupadd staff
 says 0 'deleted group staff' groupdel staff
 says 0 'added group staff (gid 1004)' groupadd staff
 says 0 'are valid' check
+# Nor is a deleted user's home directory (#595). The test build cannot chown, so the test says whose it is.
+HOMES=$SCRATCH/homes
+cp -a "$IDS" "$HOMES" || exit 1
+KEPT_IDS=$IDS
+IDS=$HOMES
+export SLOPUSER_TEST_HOME_UID=1000
+says 0 'deleted group alice' groupdel alice
+cp "$IDS/passwd" "$SCRATCH/passwd.before" || exit 1
+says 1 "cannot add alice: $IDS/home/alice belongs to user 1000, not to the new user 1003" add alice
+says 1 "or give it back with its own IDs: slopuser add alice 1000 1000" add alice 1500 1500
+cmp -s "$IDS/passwd" "$SCRATCH/passwd.before" || fail "a refused add changed the database"
+expect_ok test -d "$IDS/home/alice"
+says 0 'added alice (uid 1000, gid 1000)' add alice 1000 1000
+says 0 'deleted alice' del alice
+# Root's directory is accepted only while it is empty: an add that was killed early leaves one.
+export SLOPUSER_TEST_HOME_UID=0
+mkdir "$IDS/home/early" "$IDS/home/kept" || exit 1
+: >"$IDS/home/kept/file" || exit 1
+says 1 "cannot add kept: $IDS/home/kept belongs to user 0, not to the new user 3000" add kept 3000 3000
+if grep -q 'its own IDs' "$WRITE_OUT"; then
+    fail "the message proposes to add a user with root's IDs: $(cat "$WRITE_OUT")"
+fi
+says 0 'added early (uid 3000, gid 3000)' add early 3000 3000
+says 0 'deleted early' del early
+unset SLOPUSER_TEST_HOME_UID
+: >"$IDS/home/plain" || exit 1
+says 1 'cannot add plain' add plain 3001 3001
+[ -f "$IDS/home/plain" ] || fail "add replaced a file in the place of the home directory"
+IDS=$KEPT_IDS
 # A record that slopuser did not write is refused, and nothing changes.
 cp -p "$IDS/.slopuser.ids" "$SCRATCH/ids.good" || exit 1
 cp "$IDS/passwd" "$SCRATCH/ids.passwd" && cp "$IDS/group" "$SCRATCH/ids.group" || exit 1
