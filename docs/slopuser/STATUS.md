@@ -1,7 +1,7 @@
 # slopuser status
 
 Only verified facts, current state only: replace outdated text, do not add a log
-(AGENTS.md §2). Older evidence: [STATUS-ARCHIVE.md](../STATUS-ARCHIVE.md).
+(AGENTS.md §2). Older evidence: [STATUS-ARCHIVE.md](https://github.com/Slopinux/slopinux/blob/main/docs/STATUS-ARCHIVE.md).
 
 ## In progress
 
@@ -108,7 +108,7 @@ Only verified facts, current state only: replace outdated text, do not add a log
 ## Next tasks
 
 1. Move to its own repository together with `slopauth`
-   ([the steps](../DECENTRALIZATION.md#moving-a-component), D-282). The files are ready; the first release there
+   ([the steps](https://github.com/Slopinux/slopinux/blob/main/docs/DECENTRALIZATION.md#moving-a-component), D-282). The files are ready; the first release there
    is 0.1.1. It needs a review of its own, because the programs check passwords. The recipe can be built when
    `slopcrypto`'s package is in the channel. Nobody has created the repository yet.
 2. A full independent review before `passwd` is called production-ready (D-048, D-059).

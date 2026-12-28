@@ -2,7 +2,7 @@
 
 Decisions that apply only to slopuser (login, getty, passwd, slopuser). Numbers are shared with every other
 decision file; the rules and the index of all decisions are in
-[docs/DECISIONS.md](../DECISIONS.md).
+[docs/DECISIONS.md](https://github.com/Slopinux/slopinux/blob/main/docs/DECISIONS.md).
 
 ---
 
