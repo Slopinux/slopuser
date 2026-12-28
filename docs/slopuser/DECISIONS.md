@@ -702,7 +702,8 @@ D-161 scopes the last database diagnostic to the calling thread.
 - **The message** names the directory, its owner and the ways out: move it away, or give it back with
   `slopuser add NAME UID GID` and its own IDs. That command is named only if it works, so not if one of the
   IDs is in use or is root's. For a directory of root it is `chown UID:GID` first, and then `add` with
-  these IDs.
+  these IDs. If the old group is left too, the message names that first, and `add` with the group's ID only if
+  the directory allows it.
 - **Alternatives:** a warning only: the files are readable by then. Refusing every existing directory: root could
   not give a user their files back, and a killed `add` could not be repeated.
 - **Limits:** only the directory's own owner is compared, not the files in it. If root names an old ID by

@@ -157,7 +157,7 @@ slopuser del dora
 if said=$(slopuser add dora 2>&1); then
     fail "a new dora was added beside the old group: $said"
 fi
-contains "slopuser add" "$said" "there is already a group dora with the ID 1003; delete it with slopuser groupdel dora, or keep it with slopuser add dora UID 1003"
+contains "slopuser add" "$said" "there is already a group dora with the ID 1003; delete it with slopuser groupdel dora and move /home/dora away, or keep both with slopuser add dora 1003 1003"
 slopuser groupdel dora
 # An account that slopuser 0.1.0 deleted is not in the record. Then the new user gets the old ID, but not the
 # old directory.
@@ -183,6 +183,27 @@ is /home/erin 0755 0 0
 chown 1004:1004 /home/erin
 contains "slopuser add" "$(slopuser add erin 1004 1004)" "added erin (uid 1004, gid 1004)"
 is /home/erin 0755 1004 1004
+
+# After del without groupdel another user got the ID. No user ID fits the old directory, so none is proposed.
+contains "slopuser add" "$(slopuser add gina)" "added gina (uid 1005, gid 1005)"
+echo "gina's secret" >/home/gina/letter
+slopuser del gina
+contains "slopuser add" "$(slopuser add hugo 1005 1006)" "added hugo (uid 1005, gid 1006)"
+before=$(cat /etc/passwd /etc/group /etc/shadow)
+if said=$(slopuser add gina 2>&1); then
+    fail "gina was added beside the old group: $said"
+fi
+contains "slopuser add" "$said" "there is already a group gina with the ID 1005; delete it with slopuser groupdel gina and move /home/gina away"
+case $said in
+    *"slopuser add"*) fail "a command that cannot work is proposed: $said" ;;
+esac
+[ "$(cat /etc/passwd /etc/group /etc/shadow)" = "$before" ] || fail "a refused add changed the accounts"
+is /home/gina 0700 1005 1005
+contains "gina's letter" "$(cat /home/gina/letter)" "gina's secret"
+slopuser groupdel gina
+mv /home/gina /home/gina.old
+contains "slopuser add" "$(slopuser add gina)" "added gina (uid 1006, gid 1007)"
+is /home/gina 0700 1006 1007
 
 # A record of used IDs that others could write is not believed, and the message says when it may go.
 slopuser groupadd staff

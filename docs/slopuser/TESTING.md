@@ -235,7 +235,8 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](https://g
   - a new user with the deleted one's name is refused, and nothing changes. With the old IDs they get the
     directory and its files back. An empty directory of root is no obstacle (slopuser-002);
   - without the record of used IDs a new user gets the deleted one's ID, but not the directory with files;
-  - after `del` without `groupdel`, `add` names the group that is left;
+  - after `del` without `groupdel`, `add` names the group that is left. It proposes the old IDs if they
+    are free. If another user has the old user ID, it proposes no IDs, and what it does propose works;
   - a directory of root with files is refused, and the two commands that the message proposes work;
   - a record of used IDs that others can write or that is not root's is refused, and the message says when it
     may be removed (slopuser-001).

@@ -526,8 +526,31 @@ says 0 'added alice (uid 1000, gid 1000)' add alice 1000 1000
 expect_ok grep -qx 'old secret' "$IDS/home/alice/.letter"
 # The group is still there after del.
 says 0 'deleted alice' del alice
-says 1 'cannot add alice: there is already a group alice with the ID 1000; delete it with slopuser groupdel alice, or keep it with slopuser add alice UID 1000' add alice
+group="cannot add alice: there is already a group alice with the ID 1000; delete it with slopuser groupdel alice"
+export SLOPUSER_TEST_HOME_UID=1000
+says 1 "$group and move $IDS/home/alice away, or keep both with slopuser add alice 1000 1000" add alice
 says 0 'added alice (uid 1000, gid 1000)' add alice 1000 1000
+# If another user has that ID by now, or root has put files there, no user ID fits the directory.
+says 0 'deleted alice' del alice
+unset SLOPUSER_TEST_HOME_UID
+says 0 'added bob (uid 1000, gid 1001)' add bob 1000 1001
+for owner in 1000 0; do
+    export SLOPUSER_TEST_HOME_UID=$owner
+    cp "$IDS/passwd" "$SCRATCH/passwd.before" && cp "$IDS/group" "$SCRATCH/group.before" || exit 1
+    says 1 "$group and move $IDS/home/alice away" add alice
+    proposes_no_ids
+    if ! cmp -s "$IDS/passwd" "$SCRATCH/passwd.before" || ! cmp -s "$IDS/group" "$SCRATCH/group.before"; then
+        fail "a refused add changed the database"
+    fi
+    expect_ok grep -qx 'old secret' "$IDS/home/alice/.letter"
+done
+# What the message says works.
+says 0 'deleted group alice' groupdel alice
+mv "$IDS/home/alice" "$IDS/home/alice.old" || exit 1
+says 0 'added alice (uid 1001, gid 1002)' add alice
+unset SLOPUSER_TEST_HOME_UID
+says 0 'deleted bob' del bob
+says 0 'deleted group bob' groupdel bob
 says 0 'deleted alice' del alice
 says 0 'deleted group alice' groupdel alice
 # A directory that cannot be read counts as not empty.
@@ -538,7 +561,7 @@ else
     says 1 'and is not empty' add closed
 fi
 chmod 0700 "$IDS/home/closed"
-says 0 'added closed (uid 1001, gid 1001)' add closed
+says 0 'added closed (uid 1002, gid 1003)' add closed
 # A link is refused, also if root names the IDs, and also if it leads to an empty directory.
 mkdir "$IDS/elsewhere" && ln -s "$IDS/elsewhere" "$IDS/home/linked" || exit 1
 says 1 'cannot add linked' add linked
@@ -580,6 +603,14 @@ says 1 'cannot add carl: the group ID 1600 belongs to group staff' add carl 1700
 says 1 'cannot add carl: the ID 0 is only for root' add carl 0 1700
 says 1 'cannot add carl: the ID 0 is only for root' add carl 1700 0
 says 1 'cannot add staff: there is already a group staff with the ID 1600; delete it with slopuser groupdel staff, or keep it with slopuser add staff UID 1600' add staff 1700 1700
+# An empty directory of root is no obstacle for any ID; a link is one for all.
+staff="cannot add staff: there is already a group staff with the ID 1600; delete it with slopuser groupdel staff"
+mkdir "$IDS/home/staff" || exit 1
+says 1 "$staff, or keep it with slopuser add staff UID 1600" add staff
+rmdir "$IDS/home/staff" && ln -s "$IDS/home/carl" "$IDS/home/staff" || exit 1
+says 1 "$staff and move $IDS/home/staff away" add staff
+proposes_no_ids
+rm "$IDS/home/staff" || exit 1
 # Neither way out works for the group of another user.
 printf 'dave:x:1650:\n' >>"$IDS/group"
 printf 'erin:x:1650:1650:erin:/home/erin:/bin/slopsh\n' >>"$IDS/passwd"

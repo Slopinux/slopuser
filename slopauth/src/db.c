@@ -1997,6 +1997,46 @@ static int is_empty_directory(const char *path)
     return empty;
 }
 
+/*
+ * Whose home directory it is. Returns 1 if there is nothing, and -1 if it is no directory or
+ * cannot be looked at. In the test builds every directory belongs to the user who runs the
+ * tests, so they say whose it is; otherwise it is `test_owner`'s.
+ */
+static int home_owner(const char *home, unsigned long test_owner, unsigned long *uid,
+                      unsigned long *gid)
+{
+    struct stat st;
+
+    if (lstat(home, &st) != 0)
+        return errno == ENOENT ? 1 : -1;
+    if (!S_ISDIR(st.st_mode)) {
+        errno = S_ISLNK(st.st_mode) ? ELOOP : ENOTDIR;
+        return -1;
+    }
+    *uid = st.st_uid;
+    *gid = st.st_gid;
+#if defined(SLOPUSER_TEST) || defined(SLOPPASSWD_TEST)
+    {
+        const char *test_uid = getenv("SLOPUSER_TEST_HOME_UID");
+        const char *test_gid = getenv("SLOPUSER_TEST_HOME_GID");
+
+        *uid = test_owner;
+        if (test_uid != NULL && db_parse_uint(test_uid, 4294967294UL, uid) != 0) {
+            errno = EINVAL;
+            return -1;
+        }
+        *gid = *uid;
+        if (test_gid != NULL && db_parse_uint(test_gid, 4294967294UL, gid) != 0) {
+            errno = EINVAL;
+            return -1;
+        }
+    }
+#else
+    (void)test_owner;
+#endif
+    return 0;
+}
+
 /* The length of the name that a line of passwd or group begins with. */
 static int name_length(const char *line)
 {
@@ -2008,12 +2048,40 @@ static int name_length(const char *line)
 }
 
 /*
+ * There is a group `name` with another ID than the new user's, and it is no user's own group.
+ * Say what root can do. If the group is kept, root names its ID, and then an existing home
+ * directory decides which user ID is possible (check_home()).
+ */
+static void explain_group(struct text_file *passwd, const char *name, const char *home,
+                          unsigned long gid)
+{
+    unsigned long owner;
+    unsigned long owner_group;
+    int found = home_owner(home, 0, &owner, &owner_group);
+    int length = snprintf(explanation, sizeof explanation,
+                          "there is already a group %s with the ID %lu; delete it with "
+                          "slopuser groupdel %s", name, gid, name);
+    char *rest = explanation + length;
+    size_t size = sizeof explanation - (size_t)length;
+
+    if (length < 0 || (size_t)length >= sizeof explanation)
+        return;
+    if (found == 1 || (found == 0 && owner == 0 && is_empty_directory(home)))
+        (void)snprintf(rest, size, ", or keep it with slopuser add %s UID %lu", name, gid);
+    else if (found == 0 && owner != 0 && find_id(passwd, 2, owner) == NULL)
+        (void)snprintf(rest, size, " and move %s away, or keep both with slopuser add %s %lu %lu",
+                       home, name, owner, gid);
+    else
+        (void)snprintf(rest, size, " and move %s away", home);
+}
+
+/*
  * Whether a user `name` with these IDs can be added to the two files: neither the name nor
  * an ID is in use, except that the user's group may exist with the same ID. If not, say
  * what exists.
  */
 static int check_new_user(struct text_file *passwd, struct text_file *group, const char *name,
-                          unsigned long uid, unsigned long gid)
+                          const char *home, unsigned long uid, unsigned long gid)
 {
     const char *old;
     const char *user;
@@ -2037,10 +2105,7 @@ static int check_new_user(struct text_file *passwd, struct text_file *group, con
                            "there is already a group %s with the ID %lu, which is that of user %.*s",
                            name, old_gid, name_length(user), user);
         else
-            (void)snprintf(explanation, sizeof explanation,
-                           "there is already a group %s with the ID %lu; delete it with "
-                           "slopuser groupdel %s, or keep it with slopuser add %s UID %lu",
-                           name, old_gid, name, name, old_gid);
+            explain_group(passwd, name, home, old_gid);
         goto refuse;
     }
     if (uid == 0 || gid == 0) {
@@ -2082,39 +2147,16 @@ static int check_home(const char *home, const char *name, uid_t uid, gid_t gid, 
                       struct text_file *passwd, struct text_file *group,
                       struct home_change *change)
 {
-    struct stat st;
     unsigned long owner;
     unsigned long owner_group;
     int can_return;
     int length;
+    int found;
 
     memset(change, 0, sizeof *change);
-    if (lstat(home, &st) != 0)
-        return errno == ENOENT ? 0 : -1;
-    if (!S_ISDIR(st.st_mode)) {
-        errno = S_ISLNK(st.st_mode) ? ELOOP : ENOTDIR;
-        return -1;
-    }
-    owner = st.st_uid;
-    owner_group = st.st_gid;
-#if defined(SLOPUSER_TEST) || defined(SLOPPASSWD_TEST)
-    /* The directory belongs to the user who runs the tests, so they say whose it is. */
-    {
-        const char *test_uid = getenv("SLOPUSER_TEST_HOME_UID");
-        const char *test_gid = getenv("SLOPUSER_TEST_HOME_GID");
-
-        owner = uid;
-        if (test_uid != NULL && db_parse_uint(test_uid, 4294967294UL, &owner) != 0) {
-            errno = EINVAL;
-            return -1;
-        }
-        owner_group = owner;
-        if (test_gid != NULL && db_parse_uint(test_gid, 4294967294UL, &owner_group) != 0) {
-            errno = EINVAL;
-            return -1;
-        }
-    }
-#endif
+    found = home_owner(home, uid, &owner, &owner_group);
+    if (found != 0)
+        return found == 1 ? 0 : -1;
     change->exists = 1;
     change->old_uid = (uid_t)owner;
     change->old_gid = (gid_t)owner_group;
@@ -2122,7 +2164,7 @@ static int check_home(const char *home, const char *name, uid_t uid, gid_t gid, 
         return 0;
 
     /* Propose only a command that works. This check writes `explanation` too. */
-    can_return = check_new_user(passwd, group, name, owner, owner_group) == 0;
+    can_return = check_new_user(passwd, group, name, home, owner, owner_group) == 0;
     if (owner == uid)
         length = snprintf(explanation, sizeof explanation,
                           "%s belongs to user %lu already and is not empty; move it away", home, owner);
@@ -2212,7 +2254,7 @@ int db_add_user(const char *root, const char *name, uid_t uid, gid_t gid, int id
     if (db_read(group_path, &group) != 0)
         goto fail;
 
-    if (check_new_user(&passwd, &group, name, uid, gid) != 0)
+    if (check_new_user(&passwd, &group, name, home, uid, gid) != 0)
         goto fail;
     have_group = find_line(&group, name, &length) != NULL;
     if (check_home(home, name, uid, gid, ids_named, &passwd, &group, &home_change) != 0)
