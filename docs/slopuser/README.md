@@ -8,7 +8,7 @@ file describes what other packages rely on.
 ## login-verify
 
 `/bin/login-verify` checks one password for a graphical login (D-239 in
-[DECISIONS.md](../DECISIONS.md), with the security review). `slopgfx` starts it. Its source is
+[DECISIONS.md](https://github.com/Slopinux/slopinux/blob/main/docs/DECISIONS.md), with the security review). `slopgfx` starts it. Its source is
 `slopuser/login-verify.c`.
 
 | | |
@@ -32,12 +32,12 @@ The interface is everything in the table and which accounts are refused. It conn
 packages that are released from two repositories: `slopuser` here and `slopgfx`, when it has moved.
 
 - **Who:** it belongs to this repository. A change needs a new decision in
-  [DECISIONS.md](../DECISIONS.md) that amends D-239, with a security review, and the owner's
+  [DECISIONS.md](https://github.com/Slopinux/slopinux/blob/main/docs/DECISIONS.md) that amends D-239, with a security review, and the owner's
   approval. `slopgfx` never changes its side first.
 - **How:** in this order.
   1. A pull request here with the decision, `login-verify.c`, its tests and this file.
   2. A pull request for `slopgfx` with `login.c`, `tests/slopgfx/login.py` and
-     [its description](../slopgfx/README.md#the-password-check).
+     [its description](https://github.com/Slopinux/slopinux/blob/main/docs/slopgfx/README.md#the-password-check).
   3. Release both packages, and take both into the images in one pull request, in which
      `make run-test-gfx` passes with the two together.
 - **If they do not match,** every graphical login is refused; console login still works. So
