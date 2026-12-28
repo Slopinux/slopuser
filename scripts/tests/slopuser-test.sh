@@ -655,14 +655,43 @@ printf 'eve:x:1000:1000:eve:/home/eve:/bin/slopsh\n' >>"$IDS/passwd"
 printf 'eve:!:19000:0:99999:7:::\n' >>"$IDS/shadow"
 says 0 'added group staff (gid 1001)' groupadd staff
 says 0 'added next (uid 1001, gid 1002)' add next
+# eve UID GID: new files with the user eve, who has no group. The IDs are written as given.
+eve() {
+    fresh eve
+    printf 'eve:x:%s:%s:eve:/home/eve:/bin/slopsh\n' "$1" "$2" >>"$IDS/passwd"
+    printf 'eve:!:19000:0:99999:7:::\n' >>"$IDS/shadow"
+}
+# The readers of the files accept zeros before a number, as many as the line has room for. The ID is the same.
+for digits in 5 31 32 33 3000; do
+    padded=$(printf "%0${digits}d" 1000)
+    eve 1200 "$padded"
+    says 0 'are valid' check
+    says 0 'added group staff (gid 1001)' groupadd staff
+    eve 1200 "$padded"
+    says 1 'the group ID 1000 is that of user eve' add next 1300 1000
+    says 0 'deleted eve' del eve
+    record_is '1200 1000'
+    says 0 'added group staff (gid 1001)' groupadd staff
+    eve "$padded" 1200
+    says 1 'the user ID 1000 belongs to user eve' add next 1000 1300
+    says 0 'added next (uid 1001, gid 1201)' add next
+    says 0 'deleted eve' del eve
+    highest=$(printf "%0${digits}d" 4294967294)
+    eve 1200 "$highest"
+    says 0 'are valid' check
+    says 1 'no automatic group ID is left' groupadd staff
+    says 0 'deleted eve' del eve
+    record_is '1200 4294967294'
+    says 1 'no automatic group ID is left' groupadd staff
+done
 # An account with a damaged group ID can be deleted, and then the files are valid again.
-fresh damaged
-printf 'eve:x:1000:abc:eve:/home/eve:/bin/slopsh\n' >>"$IDS/passwd"
-printf 'eve:!:19000:0:99999:7:::\n' >>"$IDS/shadow"
-says 1 'invalid gid' check
-says 0 'deleted eve' del eve
-record_is '1000 999'
-says 0 'are valid' check
+for damaged in abc '' 4294967295 99999999999999999999999999999999999 "$(printf '%040d' 1000)x" +1000 ' 1000'; do
+    eve 1000 "$damaged"
+    says 1 'invalid gid' check
+    says 0 'deleted eve' del eve
+    record_is '1000 999'
+    says 0 'are valid' check
+done
 
 IDS=$KEPT_IDS
 # A record that slopuser did not write is refused, and nothing changes.

@@ -54,13 +54,15 @@ static sigset_t lock_saved_mask;
 static char explanation[2048];
 static int explained;
 
-int db_parse_uint(const char *text, unsigned long max, unsigned long *value)
+/* The number that these characters are, by the rules of getpwnam() and its like: digits only, with
+ * any number of zeros before it. */
+static int parse_digits(const char *text, size_t length, unsigned long max, unsigned long *value)
 {
     unsigned long result = 0;
 
-    if (*text == '\0')
+    if (length == 0)
         return -1;
-    for (; *text != '\0'; text++) {
+    for (; length > 0; text++, length--) {
         unsigned long digit;
 
         if (*text < '0' || *text > '9')
@@ -72,6 +74,11 @@ int db_parse_uint(const char *text, unsigned long max, unsigned long *value)
     }
     *value = result;
     return 0;
+}
+
+int db_parse_uint(const char *text, unsigned long max, unsigned long *value)
+{
+    return parse_digits(text, strlen(text), max, value);
 }
 
 int db_etc_path(char *out, size_t size, const char *root, const char *name)
@@ -1364,14 +1371,10 @@ static int field_is_uint(const char *line, size_t length, unsigned int index,
 {
     const char *start;
     size_t field_length;
-    char buffer[32];
 
-    if (field(line, length, index, &start, &field_length) != 0 ||
-        field_length == 0 || field_length >= sizeof buffer)
+    if (field(line, length, index, &start, &field_length) != 0)
         return -1;
-    memcpy(buffer, start, field_length);
-    buffer[field_length] = '\0';
-    return db_parse_uint(buffer, 4294967294UL, value);
+    return parse_digits(start, field_length, 4294967294UL, value);
 }
 
 /* The first line with `id` in the field `index`, or NULL. */
