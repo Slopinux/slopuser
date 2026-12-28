@@ -51,16 +51,18 @@ static sigset_t lock_saved_mask;
 
 /* Why the last operation failed, for db_strerror(): `explanation` describes the errno
  * value `explained`. */
-static char explanation[512];
+static char explanation[2048];
 static int explained;
 
-int db_parse_uint(const char *text, unsigned long max, unsigned long *value)
+/* The number that these characters are, by the rules of getpwnam() and its like: digits only, with
+ * any number of zeros before it. */
+static int parse_digits(const char *text, size_t length, unsigned long max, unsigned long *value)
 {
     unsigned long result = 0;
 
-    if (*text == '\0')
+    if (length == 0)
         return -1;
-    for (; *text != '\0'; text++) {
+    for (; length > 0; text++, length--) {
         unsigned long digit;
 
         if (*text < '0' || *text > '9')
@@ -72,6 +74,11 @@ int db_parse_uint(const char *text, unsigned long max, unsigned long *value)
     }
     *value = result;
     return 0;
+}
+
+int db_parse_uint(const char *text, unsigned long max, unsigned long *value)
+{
+    return parse_digits(text, strlen(text), max, value);
 }
 
 int db_etc_path(char *out, size_t size, const char *root, const char *name)
@@ -216,7 +223,7 @@ fail:
  * SLOPUSER_TEST_TERM_AT=STEP sends it SIGTERM and SLOPUSER_TEST_STOP_AT=STEP sends it
  * SIGSTOP, when an edit reaches STEP: "staged:FILE" (the new FILE is written and
  * fsynced under its temporary name) or "renamed:FILE" (FILE was replaced and the
- * directory fsynced). FILE is passwd, shadow, group or .slopuser.intent. The crash
+ * directory fsynced). FILE is passwd, shadow, group, .slopuser.intent or .slopuser.ids. The crash
  * tests stop an edit between any two steps; the stop shows what a caller who stops
  * its own passwd while it holds the lock does to everyone else.
  */
@@ -243,9 +250,9 @@ static void test_step(const char *step, const char *path)
 
 /*
  * Test builds only: SLOPUSER_TEST_FAIL_SYNC=WHAT makes the directory fsync after WHAT
- * fail with EIO: FILE (passwd, shadow, group or .slopuser.intent) for the fsync that
- * follows renaming FILE into place, "staged" for the fsync that follows staging the
- * files of a multi-file change. The file system is not touched by the failure.
+ * fail with EIO: FILE (as for test_step()) for the fsync that follows renaming FILE
+ * into place, "staged" for the fsync that follows staging the files of a multi-file
+ * change. The file system is not touched by the failure.
  */
 static int test_sync_fails(const char *what)
 {
@@ -1189,10 +1196,22 @@ invalid:
     return -1;
 }
 
+#define DB_IDS_REMOVE "; remove it if no files of deleted users and groups are left"
+
+/* What is wrong with the record, for an error of read_ids(). */
 static const char *ids_reason(int error)
 {
-    return error == EINVAL ? "not as slopuser writes it; remove it if no files of deleted "
-                             "users and groups are left" : strerror(error);
+    switch (error) {
+    case EINVAL:
+        return "not as slopuser writes it" DB_IDS_REMOVE;
+    case ELOOP:
+        return "a link, which slopuser never makes" DB_IDS_REMOVE;
+    case EPERM:
+        return "not safe: it must belong to root, be writable only by root and have one link"
+               DB_IDS_REMOVE;
+    default:
+        return strerror(error);
+    }
 }
 
 /* The path of the record in `path`, and what is in it. */
@@ -1352,33 +1371,30 @@ static int field_is_uint(const char *line, size_t length, unsigned int index,
 {
     const char *start;
     size_t field_length;
-    char buffer[32];
 
-    if (field(line, length, index, &start, &field_length) != 0 ||
-        field_length == 0 || field_length >= sizeof buffer)
+    if (field(line, length, index, &start, &field_length) != 0)
         return -1;
-    memcpy(buffer, start, field_length);
-    buffer[field_length] = '\0';
-    return db_parse_uint(buffer, 4294967294UL, value);
+    return parse_digits(start, field_length, 4294967294UL, value);
 }
 
-static int id_in_file(struct text_file *file, unsigned int index, unsigned long id)
+/* The first line with `id` in the field `index`, or NULL. */
+static const char *find_id(const struct text_file *file, unsigned int index, unsigned long id)
 {
-    char *line = file->data;
+    const char *line = file->data;
 
     while (line != NULL && *line != '\0') {
-        char *end = strchr(line, '\n');
+        const char *end = strchr(line, '\n');
         size_t length = end == NULL ? strlen(line) : (size_t)(end - line);
         unsigned long value;
 
         if (length > 0 && field_is_uint(line, length, index, &value) == 0 &&
             value == id)
-            return 1;
+            return line;
         if (end == NULL)
             break;
         line = end + 1;
     }
-    return 0;
+    return NULL;
 }
 
 static int append_line(struct text_file *file, const char *line)
@@ -1483,13 +1499,41 @@ int db_group_exists(const char *root, const char *name)
     return result;
 }
 
-int db_next_uid(const char *root, uid_t *value)
+/* There is no automatic ID after the highest possible one. `way_out` is what root can do. */
+static int no_id_left(const char *root, const char *kind, const char *way_out)
+{
+    (void)snprintf(explanation, sizeof explanation,
+                   "no automatic %s ID is left: 4294967294, the highest possible one, is in use, "
+                   "or was used and is in %s/" DB_IDS_NAME "; %s", kind, root, way_out);
+    explained = E2BIG;
+    errno = E2BIG;
+    return -1;
+}
+
+/* Raise `maximum` to the highest ID in the field `index` of the file. */
+static void raise_to_highest(const struct text_file *file, unsigned int index, unsigned long *maximum)
+{
+    const char *line = file->data;
+
+    while (line != NULL && *line != '\0') {
+        const char *end = strchr(line, '\n');
+        size_t length = end == NULL ? strlen(line) : (size_t)(end - line);
+        unsigned long id;
+
+        if (length > 0 && field_is_uint(line, length, index, &id) == 0 && id > *maximum)
+            *maximum = id;
+        if (end == NULL)
+            break;
+        line = end + 1;
+    }
+}
+
+int db_next_uid(const char *root, const char *way_out, uid_t *value)
 {
     struct text_file file;
     struct used_ids ids;
     char path[4096];
     unsigned long maximum;
-    char *line;
 
     if (load_ids(root, path, sizeof path, &ids) != 0 ||
         user_line(path, sizeof path, root) != 0)
@@ -1497,34 +1541,20 @@ int db_next_uid(const char *root, uid_t *value)
     maximum = ids.uid;
     if (db_read(path, &file) != 0)
         return -1;
-    for (line = file.data; line != NULL && *line != '\0'; ) {
-        char *end = strchr(line, '\n');
-        size_t line_length = end == NULL ? strlen(line) : (size_t)(end - line);
-        unsigned long id;
-
-        if (line_length > 0 && field_is_uint(line, line_length, 2, &id) == 0 &&
-            id > maximum)
-            maximum = id;
-        if (end == NULL)
-            break;
-        line = end + 1;
-    }
+    raise_to_highest(&file, 2, &maximum);
     free(file.data);
-    if (maximum >= 4294967294UL) {
-        errno = E2BIG;
-        return -1;
-    }
+    if (maximum >= 4294967294UL)
+        return no_id_left(root, "user", way_out);
     *value = (uid_t)(maximum + 1);
     return 0;
 }
 
-int db_next_gid(const char *root, gid_t *value)
+int db_next_gid(const char *root, const char *way_out, gid_t *value)
 {
     struct text_file file;
     struct used_ids ids;
     char path[4096];
     unsigned long maximum;
-    char *line;
 
     if (load_ids(root, path, sizeof path, &ids) != 0 ||
         group_line(path, sizeof path, root) != 0)
@@ -1532,23 +1562,15 @@ int db_next_gid(const char *root, gid_t *value)
     maximum = ids.gid;
     if (db_read(path, &file) != 0)
         return -1;
-    for (line = file.data; line != NULL && *line != '\0'; ) {
-        char *end = strchr(line, '\n');
-        size_t line_length = end == NULL ? strlen(line) : (size_t)(end - line);
-        unsigned long id;
-
-        if (line_length > 0 && field_is_uint(line, line_length, 2, &id) == 0 &&
-            id > maximum)
-            maximum = id;
-        if (end == NULL)
-            break;
-        line = end + 1;
-    }
+    raise_to_highest(&file, 2, &maximum);
     free(file.data);
-    if (maximum >= 4294967294UL) {
-        errno = E2BIG;
+    /* A user may have a group ID that no group has. */
+    if (user_line(path, sizeof path, root) != 0 || db_read(path, &file) != 0)
         return -1;
-    }
+    raise_to_highest(&file, 3, &maximum);
+    free(file.data);
+    if (maximum >= 4294967294UL)
+        return no_id_left(root, "group", way_out);
     *value = (gid_t)(maximum + 1);
     return 0;
 }
@@ -1780,7 +1802,7 @@ int db_add_group(const char *root, const char *name, gid_t gid)
     if (db_read(path, &file) != 0)
         return -1;
     old = find_line(&file, name, &length);
-    if (old != NULL || id_in_file(&file, 2, (unsigned long)gid)) {
+    if (old != NULL || find_id(&file, 2, (unsigned long)gid) != NULL) {
         errno = EEXIST;
         goto fail;
     }
@@ -1943,89 +1965,243 @@ static int remove_group_members(struct text_file *file, const char *user)
     return 0;
 }
 
-/* What prepare_home() changed, so a failed add can undo it. */
+/* The home directory of a new user before the add, and what prepare_home() changed, so a
+ * failed add can undo it. */
 struct home_change {
+    int exists;
     int created;
     int chowned;
     uid_t old_uid;
     gid_t old_gid;
 };
 
-/* Whether a directory of root is empty: an add that was killed before it gave the new home
- * directory to its user leaves such a one. */
-static int is_unused_home(const char *home, const struct stat *st)
+static int is_empty_directory(const char *path)
 {
-    DIR *dir;
     struct dirent *entry;
-    int unused;
+    DIR *dir;
+    int fd;
+    int empty;
 
-    if (st->st_uid != 0)
+    fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0)
         return 0;
-    dir = opendir(home);
-    if (dir == NULL)
+    dir = fdopendir(fd);
+    if (dir == NULL) {
+        (void)close(fd);
         return 0;
+    }
     do {
         errno = 0;
         entry = readdir(dir);
     } while (entry != NULL && (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0));
-    unused = entry == NULL && errno == 0;
+    empty = entry == NULL && errno == 0;
     (void)closedir(dir);
-    return unused;
+    return empty;
 }
 
-/* The home directory of a deleted user stays, and a new user must not get it (slopuser-002). */
-static int refuse_home(const char *home, const char *name, uid_t uid, const struct stat *st)
+/*
+ * Whose home directory it is. Returns 1 if there is nothing, and -1 if it is no directory or
+ * cannot be looked at. In the test builds every directory belongs to the user who runs the
+ * tests, so they say whose it is; otherwise it is `test_owner`'s.
+ */
+static int home_owner(const char *home, unsigned long test_owner, unsigned long *uid,
+                      unsigned long *gid)
 {
-    int length = snprintf(explanation, sizeof explanation,
-                          "%s belongs to user %lu, not to the new user %lu; move it away", home,
-                          (unsigned long)st->st_uid, (unsigned long)uid);
+    struct stat st;
 
-    /* add refuses the IDs of root. */
-    if (st->st_uid != 0 && st->st_gid != 0 && length > 0 && (size_t)length < sizeof explanation)
-        (void)snprintf(explanation + length, sizeof explanation - (size_t)length,
-                       ", or give it back with its own IDs: slopuser add %s %lu %lu", name,
-                       (unsigned long)st->st_uid, (unsigned long)st->st_gid);
+    if (lstat(home, &st) != 0)
+        return errno == ENOENT ? 1 : -1;
+    if (!S_ISDIR(st.st_mode)) {
+        errno = S_ISLNK(st.st_mode) ? ELOOP : ENOTDIR;
+        return -1;
+    }
+    *uid = st.st_uid;
+    *gid = st.st_gid;
+#if defined(SLOPUSER_TEST) || defined(SLOPPASSWD_TEST)
+    {
+        const char *test_uid = getenv("SLOPUSER_TEST_HOME_UID");
+        const char *test_gid = getenv("SLOPUSER_TEST_HOME_GID");
+
+        *uid = test_owner;
+        if (test_uid != NULL && db_parse_uint(test_uid, 4294967294UL, uid) != 0) {
+            errno = EINVAL;
+            return -1;
+        }
+        *gid = *uid;
+        if (test_gid != NULL && db_parse_uint(test_gid, 4294967294UL, gid) != 0) {
+            errno = EINVAL;
+            return -1;
+        }
+    }
+#else
+    (void)test_owner;
+#endif
+    return 0;
+}
+
+/* The length of the name that a line of passwd or group begins with. */
+static int name_length(const char *line)
+{
+    int length = 0;
+
+    while (line[length] != '\0' && line[length] != '\n' && line[length] != ':')
+        length++;
+    return length;
+}
+
+/*
+ * There is a group `name` with another ID than the new user's, and it is no user's own group.
+ * Say what root can do. If the group is kept, root names its ID, and then an existing home
+ * directory decides which user ID is possible (check_home()).
+ */
+static void explain_group(struct text_file *passwd, const char *name, const char *home,
+                          unsigned long gid)
+{
+    unsigned long owner;
+    unsigned long owner_group;
+    int found = home_owner(home, 0, &owner, &owner_group);
+    int length = snprintf(explanation, sizeof explanation,
+                          "there is already a group %s with the ID %lu; delete it with "
+                          "slopuser groupdel %s", name, gid, name);
+    char *rest = explanation + length;
+    size_t size = sizeof explanation - (size_t)length;
+
+    if (length < 0 || (size_t)length >= sizeof explanation)
+        return;
+    if (found == 1 || (found == 0 && owner == 0 && is_empty_directory(home)))
+        (void)snprintf(rest, size, ", or keep it with slopuser add %s UID %lu", name, gid);
+    else if (found == 0 && owner != 0 && find_id(passwd, 2, owner) == NULL)
+        (void)snprintf(rest, size, " and move %s away, or keep both with slopuser add %s %lu %lu",
+                       home, name, owner, gid);
+    else
+        (void)snprintf(rest, size, " and move %s away", home);
+}
+
+/*
+ * Whether a user `name` with these IDs can be added to the two files: neither the name nor
+ * an ID is in use, except that the user's group may exist with the same ID. If not, say
+ * what exists.
+ */
+static int check_new_user(struct text_file *passwd, struct text_file *group, const char *name,
+                          const char *home, unsigned long uid, unsigned long gid)
+{
+    const char *old;
+    const char *user;
+    size_t length;
+    unsigned long old_gid;
+
+    if (find_line(passwd, name, &length) != NULL) {
+        (void)snprintf(explanation, sizeof explanation, "there is already a user %s", name);
+        goto refuse;
+    }
+    old = find_line(group, name, &length);
+    if (old != NULL && field_is_uint(old, length, 2, &old_gid) != 0) {
+        (void)snprintf(explanation, sizeof explanation,
+                       "there is already a group %s, and its ID is not valid", name);
+        goto refuse;
+    }
+    if (old != NULL && old_gid != gid) {
+        user = find_id(passwd, 3, old_gid);
+        if (user != NULL)
+            (void)snprintf(explanation, sizeof explanation,
+                           "there is already a group %s with the ID %lu, which is that of user %.*s",
+                           name, old_gid, name_length(user), user);
+        else
+            explain_group(passwd, name, home, old_gid);
+        goto refuse;
+    }
+    if (uid == 0 || gid == 0) {
+        (void)snprintf(explanation, sizeof explanation, "the ID 0 is only for root");
+        goto refuse;
+    }
+    user = find_id(passwd, 2, uid);
+    if (user != NULL) {
+        (void)snprintf(explanation, sizeof explanation, "the user ID %lu belongs to user %.*s",
+                       uid, name_length(user), user);
+        goto refuse;
+    }
+    user = find_id(passwd, 3, gid);
+    if (user != NULL) {
+        (void)snprintf(explanation, sizeof explanation, "the group ID %lu is that of user %.*s",
+                       gid, name_length(user), user);
+        goto refuse;
+    }
+    if (old == NULL && (old = find_id(group, 2, gid)) != NULL) {
+        (void)snprintf(explanation, sizeof explanation, "the group ID %lu belongs to group %.*s",
+                       gid, name_length(old), old);
+        goto refuse;
+    }
+    return 0;
+
+refuse:
     explained = EEXIST;
     errno = EEXIST;
     return -1;
 }
 
 /*
- * Create the home directory, or take an existing one that already belongs to the new
- * user, and give it to the new account, before the account is committed: after the
- * commit point nothing can fail except publishing (D-083). The test builds cannot chown.
+ * The home directory of a deleted user stays, and a new user must not get it
+ * (slopuser-002). An existing one is accepted if it is empty and belongs to root or to the
+ * new user: an add that was killed leaves such a one. If root named the IDs, it may have
+ * files, but then it has to belong to the user.
  */
-static int prepare_home(const char *home, const char *name, uid_t uid, gid_t gid,
-                        struct home_change *change)
+static int check_home(const char *home, const char *name, uid_t uid, gid_t gid, int ids_named,
+                      struct text_file *passwd, struct text_file *group,
+                      struct home_change *change)
 {
-    struct stat st;
+    unsigned long owner;
+    unsigned long owner_group;
+    int can_return;
+    int length;
+    int found;
 
-    change->created = 0;
-    change->chowned = 0;
-    if (lstat(home, &st) != 0) {
-        if (errno != ENOENT || mkdir(home, 0700) != 0)
+    memset(change, 0, sizeof *change);
+    found = home_owner(home, uid, &owner, &owner_group);
+    if (found != 0)
+        return found == 1 ? 0 : -1;
+    change->exists = 1;
+    change->old_uid = (uid_t)owner;
+    change->old_gid = (gid_t)owner_group;
+    if ((ids_named && owner == uid) || ((owner == uid || owner == 0) && is_empty_directory(home)))
+        return 0;
+
+    /* Propose only a command that works. This check writes `explanation` too. */
+    can_return = check_new_user(passwd, group, name, home, owner, owner_group) == 0;
+    if (owner == uid)
+        length = snprintf(explanation, sizeof explanation,
+                          "%s belongs to user %lu already and is not empty; move it away", home, owner);
+    else
+        length = snprintf(explanation, sizeof explanation,
+                          "%s belongs to user %lu, not to the new user %lu; move it away", home,
+                          owner, (unsigned long)uid);
+    if (length > 0 && (size_t)length < sizeof explanation) {
+        char *rest = explanation + length;
+        size_t size = sizeof explanation - (size_t)length;
+
+        if (owner == 0)
+            (void)snprintf(rest, size, ", or give it to the new user first: chown %lu:%lu %s, "
+                           "then slopuser add %s %lu %lu", (unsigned long)uid, (unsigned long)gid,
+                           home, name, (unsigned long)uid, (unsigned long)gid);
+        else if (can_return)
+            (void)snprintf(rest, size, ", or give it back with its own IDs: slopuser add %s %lu %lu",
+                           name, owner, owner_group);
+    }
+    explained = EEXIST;
+    errno = EEXIST;
+    return -1;
+}
+
+/*
+ * Create the home directory if check_home() found none, and give it to the new account,
+ * before the account is committed: after the commit point nothing can fail except
+ * publishing (D-083). The test builds cannot chown.
+ */
+static int prepare_home(const char *home, uid_t uid, gid_t gid, struct home_change *change)
+{
+    if (!change->exists) {
+        if (mkdir(home, 0700) != 0)
             return -1;
         change->created = 1;
-    } else if (!S_ISDIR(st.st_mode)) {
-        errno = S_ISLNK(st.st_mode) ? ELOOP : ENOTDIR;
-        return -1;
-    } else {
-#if defined(SLOPUSER_TEST) || defined(SLOPPASSWD_TEST)
-        /* The directory belongs to the user who runs the tests. */
-        const char *owner = getenv("SLOPUSER_TEST_HOME_UID");
-        unsigned long id = (unsigned long)uid;
-
-        if (owner != NULL && db_parse_uint(owner, 4294967294UL, &id) != 0) {
-            errno = EINVAL;
-            return -1;
-        }
-        st.st_uid = (uid_t)id;
-        st.st_gid = (gid_t)id;
-#endif
-        if (st.st_uid != uid && !is_unused_home(home, &st))
-            return refuse_home(home, name, uid, &st);
-        change->old_uid = st.st_uid;
-        change->old_gid = st.st_gid;
     }
 #if !defined(SLOPUSER_TEST) && !defined(SLOPPASSWD_TEST)
     if (chown(home, uid, gid) != 0)
@@ -2050,7 +2226,7 @@ static void undo_home(const char *home, const struct home_change *change)
         (void)chown(home, change->old_uid, change->old_gid);
 }
 
-int db_add_user(const char *root, const char *name, uid_t uid, gid_t gid,
+int db_add_user(const char *root, const char *name, uid_t uid, gid_t gid, int ids_named,
                 const char *gecos, const char *home, const char *shell)
 {
     struct text_file passwd = {0};
@@ -2062,9 +2238,8 @@ int db_add_user(const char *root, const char *name, uid_t uid, gid_t gid,
     char shadow_path[4096];
     char group_path[4096];
     char line[4096];
-    char *old;
     size_t length;
-    int have_group = 0;
+    int have_group;
     int committed = 0;
     int result = -1;
 
@@ -2081,28 +2256,11 @@ int db_add_user(const char *root, const char *name, uid_t uid, gid_t gid,
     if (db_read(group_path, &group) != 0)
         goto fail;
 
-    old = find_line(&passwd, name, &length);
-    if (old != NULL || uid == 0 || gid == 0 ||
-        id_in_file(&passwd, 2, (unsigned long)uid) ||
-        id_in_file(&passwd, 3, (unsigned long)gid)) {
-        errno = EEXIST;
+    if (check_new_user(&passwd, &group, name, home, uid, gid) != 0)
         goto fail;
-    }
-    old = find_line(&group, name, &length);
-    if (old != NULL) {
-        unsigned long existing_gid;
-
-        if (field_is_uint(old, length, 2, &existing_gid) != 0 ||
-            existing_gid != (unsigned long)gid) {
-            errno = EEXIST;
-            goto fail;
-        }
-        have_group = 1;
-    } else if (id_in_file(&group, 2, (unsigned long)gid)) {
-        /* The name would add a second group with an existing gid. */
-        errno = EEXIST;
+    have_group = find_line(&group, name, &length) != NULL;
+    if (check_home(home, name, uid, gid, ids_named, &passwd, &group, &home_change) != 0)
         goto fail;
-    }
     if (snprintf(line, sizeof line, "%s:x:%lu:%lu:%s:%s:%s\n", name,
                  (unsigned long)uid, (unsigned long)gid, gecos, home, shell) < 0)
         goto fail;
@@ -2122,7 +2280,7 @@ int db_add_user(const char *root, const char *name, uid_t uid, gid_t gid,
 
     if (check_three(passwd_path, &passwd, shadow_path, &shadow, group_path, &group) != 0)
         goto fail;
-    if (prepare_home(home, name, uid, gid, &home_change) != 0) {
+    if (prepare_home(home, uid, gid, &home_change) != 0) {
         int saved = errno;
 
         undo_home(home, &home_change);
@@ -2170,6 +2328,7 @@ int db_del_user(const char *root, const char *name)
     char *line;
     size_t length;
     unsigned long uid;
+    unsigned long gid;
     int committed = 0;
     int result = -1;
 
@@ -2193,6 +2352,8 @@ int db_del_user(const char *root, const char *name)
         errno = EINVAL;
         goto fail;
     }
+    if (field_is_uint(line, length, 3, &gid) != 0)
+        gid = 0;  /* damaged, so there is none to record; the account can still be deleted */
     if (remove_line(&passwd, line, length) != 0)
         goto fail;
     line = find_line(&shadow, name, &length);
@@ -2214,7 +2375,7 @@ int db_del_user(const char *root, const char *name)
     files[2].name = "group";
     files[2].contents = &group;
     files[2].mode = 0644;
-    if (remember_ids(root, uid, 0) != 0)
+    if (remember_ids(root, uid, gid) != 0)
         goto fail;
     if (commit_files(root, files, 3, &committed) != 0)
         goto fail;

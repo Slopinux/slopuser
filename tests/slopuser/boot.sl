@@ -149,6 +149,79 @@ contains "the letter" "$(cat /home/alice/letter)" "old secret"
 mkdir /home/carol
 contains "slopuser add" "$(slopuser add carol)" "added carol (uid 1002, gid 1002)"
 is /home/carol 0755 1002 1002
+
+# After del without groupdel the message names the group.
+contains "slopuser add" "$(slopuser add dora)" "added dora (uid 1003, gid 1003)"
+echo "dora's secret" >/home/dora/letter
+slopuser del dora
+if said=$(slopuser add dora 2>&1); then
+    fail "a new dora was added beside the old group: $said"
+fi
+contains "slopuser add" "$said" "there is already a group dora with the ID 1003; delete it with slopuser groupdel dora and move /home/dora away, or keep both with slopuser add dora 1003 1003"
+slopuser groupdel dora
+# An account that slopuser 0.1.0 deleted is not in the record. Then the new user gets the old ID, but not the
+# old directory.
+rm /etc/.slopuser.ids
+if said=$(slopuser add dora 2>&1); then
+    fail "a new dora with the old ID got the home directory of the deleted one: $said"
+fi
+contains "slopuser add" "$said" "/home/dora belongs to user 1003 already and is not empty; move it away, or give it back with its own IDs: slopuser add dora 1003 1003"
+if grep -q -F 'dora:' /etc/passwd; then
+    fail "the refused dora is in /etc/passwd"
+fi
+is /home/dora 0700 1003 1003
+contains "slopuser add" "$(slopuser add dora 1003 1003)" "added dora (uid 1003, gid 1003)"
+contains "dora's letter" "$(cat /home/dora/letter)" "dora's secret"
+# A directory that root has filled: the two commands of the message work.
+mkdir /home/erin
+echo "welcome" >/home/erin/hello
+if said=$(slopuser add erin 2>&1); then
+    fail "erin got a directory of root with files: $said"
+fi
+contains "slopuser add" "$said" "chown 1004:1004 /home/erin, then slopuser add erin 1004 1004"
+is /home/erin 0755 0 0
+chown 1004:1004 /home/erin
+contains "slopuser add" "$(slopuser add erin 1004 1004)" "added erin (uid 1004, gid 1004)"
+is /home/erin 0755 1004 1004
+
+# After del without groupdel another user got the ID. No user ID fits the old directory, so none is proposed.
+contains "slopuser add" "$(slopuser add gina)" "added gina (uid 1005, gid 1005)"
+echo "gina's secret" >/home/gina/letter
+slopuser del gina
+contains "slopuser add" "$(slopuser add hugo 1005 1006)" "added hugo (uid 1005, gid 1006)"
+before=$(cat /etc/passwd /etc/group /etc/shadow)
+if said=$(slopuser add gina 2>&1); then
+    fail "gina was added beside the old group: $said"
+fi
+contains "slopuser add" "$said" "there is already a group gina with the ID 1005; delete it with slopuser groupdel gina and move /home/gina away"
+case $said in
+    *"slopuser add"*) fail "a command that cannot work is proposed: $said" ;;
+esac
+[ "$(cat /etc/passwd /etc/group /etc/shadow)" = "$before" ] || fail "a refused add changed the accounts"
+is /home/gina 0700 1005 1005
+contains "gina's letter" "$(cat /home/gina/letter)" "gina's secret"
+slopuser groupdel gina
+mv /home/gina /home/gina.old
+contains "slopuser add" "$(slopuser add gina)" "added gina (uid 1006, gid 1007)"
+is /home/gina 0700 1006 1007
+
+# A record of used IDs that others could write is not believed, and the message says when it may go.
+slopuser groupadd staff
+slopuser groupdel staff
+is /etc/.slopuser.ids 0600 0 0
+advice="/etc/.slopuser.ids: not safe: it must belong to root, be writable only by root and have one link; remove it if no files of deleted users and groups are left"
+chmod 666 /etc/.slopuser.ids
+if said=$(slopuser add frank 2>&1); then
+    fail "slopuser believes a record that everybody can write: $said"
+fi
+contains "slopuser add" "$said" "$advice"
+chmod 600 /etc/.slopuser.ids
+chown 1000:1000 /etc/.slopuser.ids
+if said=$(slopuser check 2>&1); then
+    fail "slopuser check accepts a record that belongs to a user: $said"
+fi
+contains "slopuser check" "$said" "$advice"
+chown 0:0 /etc/.slopuser.ids
 slopuser check
 for file in /etc/*.tmp* /etc/.slopuser.intent*; do
     [ ! -e "$file" ] || fail "$file is left"

@@ -19,8 +19,8 @@ about this code are still in [slopuser's file](../slopuser/DECISIONS.md), and it
   aging, reading a password, dropping privileges, journal entry), `login-policy.c`
   (`login_verify`), `attempts.c` (the limit of D-194), `db.c` (the writer of the account files,
   D-083) and `name.c` (the rule for an account name). Also built by slopcc
-- **Missing:** independent review. It gets no repository and no package of its own: it moves with
-  the account programs to that of `slopuser` (D-271)
+- **Missing:** independent review. It has no repository and no package of its own: it belongs to `slopuser`
+  (D-271)
 - **Builds:** ok 2026-12-25 (GCC, UBSan and slopcc; no test-only hook in any of the libraries)
 - **Tests:** 2026-12-25: `slopuser-test`, `passwd-test` and `slopuser-auth-test` pass in the GCC and the
   slopcc build, the first two also with UBSan traps. In QEMU `run-test-login` (136 checks),
@@ -35,5 +35,4 @@ about this code are still in [slopuser's file](../slopuser/DECISIONS.md), and it
 
 ## Next tasks
 
-1. Move to the repository `slopuser` with the five programs
-   ([slopuser's first task](../slopuser/STATUS.md#next-tasks), D-282).
+None of its own: see [slopuser's tasks](../slopuser/STATUS.md#next-tasks).

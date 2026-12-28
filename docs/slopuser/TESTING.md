@@ -50,9 +50,18 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](https://g
   state refuses the change untouched (D-194). A refused shadow edit and
   SIGKILL at `staged:shadow` must preserve both shadow and the attempt file.
   A new user or group must get a higher ID than any deleted one, unless root names the ID (#586,
-  slopuser-001). `/etc/.slopuser.ids` must be what `slopuser` writes, byte for byte; otherwise `add`, `del`,
-  `groupadd`, `groupdel` and `check` refuse it and change nothing. A `del` that fails or is killed at that
-  file leaves the account as it was.
+  slopuser-001). That includes the primary group ID of a user or a deleted user, even if no group has it. IDs with
+  many zeros before them count like in the readers of the files. An account with a damaged group ID can be
+  deleted.
+  `/etc/.slopuser.ids` must be what `slopuser` writes, byte for byte; otherwise `add`, `del`, `groupadd`,
+  `groupdel` and `check` refuse it and change nothing, and the message says when it may be removed. A `del`
+  that fails or is killed at that file leaves the account as it was. When no automatic ID is left, the
+  message names the file and the command with an ID.
+  An existing home directory must be refused, and nothing may change, unless slopuser-002 allows it: an
+  empty one of root or of the new ID, or one with files if root names its user ID. The test build cannot
+  `chown`, so `SLOPUSER_TEST_HOME_UID` and `SLOPUSER_TEST_HOME_GID` say whose directory it is. An `add` with
+  automatic IDs that was killed at any step can be repeated. Every refusal of `add` must name what
+  exists, and may propose only commands that work.
   Report in
   `build/reports/slopuser-*.txt` (#3).
 - `make slopuser-auth-test-run` (part of `make check`) — the D-045 hash format against
@@ -123,9 +132,9 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](https://g
   15-minute reset, root reset, and symlink/malformed/mode/hard-link/oversize/lock
   tampering with unchanged shadow and state. The shadow-ownership check needs a group
   other than the test user's primary one: a supplementary group, or root; without one
-  the suite fails and says so, and `make check-env` (the first step of `make check`)
-  already fails for such a user and says how to add a group. CI's test user has the
-  supplementary group `slopextra` for this (D-083), also in the CI of a component's repository.
+  the suite fails and says so. The remedy is `usermod -aG GROUP USER` as root; then the
+  user logs in again. CI's test user has the supplementary group `slopextra` for this
+  (D-083), also in the CI of a component's repository.
   Report in `build/reports/passwd-*.txt` (#5b).
 - `make slopuser-test-ubsan-run` and `make passwd-test-ubsan-run` (part of
   `make check`) — the same scratch-root suites with the UBSan `slopuser-test`/`passwd-test`
@@ -209,7 +218,7 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](https://g
   "QEMU accelerator and deadlines"). Until 2026-12-06 this suite started `make
   run-login`, whose recipe sets the normal image itself, so it booted the normal login
   image (found by the PR #101 review; D-056 correction).
-- `make boot-test-slopuser` in the component's own repository, and `make run-test-sdk` here (D-282) — runs
+- `make boot-test-slopuser` in the component's own repository, and `make run-test-sdk` in Slopinux/slopinux (D-282) — runs
   `tests/slopuser/boot.sl` as root in the SDK's test image, with the five released programs:
   - without a shadow file no user can be added, and `check` refuses one that others can read;
   - `slopuser` adds a user, sets a password, locks, unlocks and deletes. The three files keep owner
@@ -226,7 +235,13 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](https://g
   - after the user and the group are deleted, the next user gets another ID, and the old home directory
     is not theirs (#586);
   - a new user with the deleted one's name is refused, and nothing changes. With the old IDs they get the
-    directory and its files back. An empty directory of root is no obstacle (slopuser-002).
+    directory and its files back. An empty directory of root is no obstacle (slopuser-002);
+  - without the record of used IDs a new user gets the deleted one's ID, but not the directory with files;
+  - after `del` without `groupdel`, `add` names the group that is left. It proposes the old IDs if they
+    are free. If another user has the old user ID, it proposes no IDs, and what it does propose works;
+  - a directory of root with files is refused, and the two commands that the message proposes work;
+  - a record of used IDs that others can write or that is not root's is refused, and the message says when it
+    may be removed (slopuser-001).
 
 ## Suites that stay in Slopinux/slopinux
 

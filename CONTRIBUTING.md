@@ -12,11 +12,12 @@ make release
 ```
 
 This needs GCC, binutils, make, Python 3.11, curl and, for `make run-tests`, QEMU and a Linux
-kernel image (`KERNEL=...`). With Rust sources it also needs `rustc` and `clippy-driver`, at
-least `RUST_VERSION` in `sdk/toolchain.mk`, and `openssl`. make downloads the Slopinux SDK that
-`sdk.lock` pins by its SHA-256: the C library, the build rules, the ELF audit and `spam`. If
-there is a `recipe/build.sh.in`, it builds the same source with the `slopcc` package on
-Slopinux.
+kernel image (`KERNEL=...`). The user who runs `make check` must be in a supplementary group. If
+`id -G` shows only one number, run `usermod -aG GROUP USER` as root and log in again. With Rust
+sources it also needs `rustc` and `clippy-driver`, at least `RUST_VERSION` in `sdk/toolchain.mk`,
+and `openssl`. make downloads the Slopinux SDK that `sdk.lock` pins by its SHA-256: the C library,
+the build rules, the ELF audit and `spam`. If there is a `recipe/build.sh.in`, it builds the same
+source with the `slopcc` package on Slopinux.
 
 CI is `component.yml` of `Slopinux/slopinux`, pinned to a commit. It runs the three commands
 in the container that built the SDK. Another compiler can give a working program with
@@ -42,7 +43,9 @@ Afterwards delete `sloplibc.lock`, `sloplibc/` and `build/`.
 
 ## Release
 
-1. Raise the version. `settings.mk` says where it is. Never use a version twice.
+1. Raise the version. `settings.mk` says where it is. Never use a version twice. Some suites stay in
+   Slopinux/slopinux, and CI here does not run them. Before the tag, run
+   [these suites](docs/slopuser/TESTING.md#suites-that-stay-in-slopinuxslopinux) there with the new programs.
 2. When that is on `main`, an owner pushes the tag `vMAJOR.MINOR.PATCH` with the same
    version. CI tests it, tries the release with throwaway keys and keeps the unsigned files as
    `release.tar` in the artifact `release`.

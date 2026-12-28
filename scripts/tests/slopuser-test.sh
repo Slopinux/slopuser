@@ -425,12 +425,18 @@ fi
 # (#586). Root may name an old ID.
 CHECK_OUT=$SCRATCH/check.out
 WRITE_OUT=$SCRATCH/write.out
-IDS=$SCRATCH/ids
-mkdir -p "$IDS/home" || exit 1
-printf 'root:x:0:0:root:/root:/bin/sh\n' >"$IDS/passwd"
-printf 'root:x:0:\n' >"$IDS/group"
-printf 'root:!:19000:0:99999:7:::\n' >"$IDS/shadow"
-chmod 0600 "$IDS/shadow"
+
+# fresh NAME: the next commands use new files with only root in them.
+fresh() {
+    IDS=$SCRATCH/$1
+    rm -rf "$IDS"
+    mkdir -p "$IDS/home" || exit 1
+    printf 'root:x:0:0:root:/root:/bin/sh\n' >"$IDS/passwd"
+    printf 'root:x:0:\n' >"$IDS/group"
+    printf 'root:!:19000:0:99999:7:::\n' >"$IDS/shadow"
+    chmod 0600 "$IDS/shadow"
+}
+fresh ids
 
 # says STATUS TEXT ARGUMENT...: slopuser ends with STATUS and prints TEXT.
 says() {
@@ -445,6 +451,13 @@ says() {
     fi
 }
 
+# proposes_no_ids: the last message does not propose to name the IDs.
+proposes_no_ids() {
+    if grep -qF 'slopuser add' "$WRITE_OUT"; then
+        fail "a command that would not work is proposed: $(cat "$WRITE_OUT")"
+    fi
+}
+
 record_is() {
     if [ "$(cat "$IDS/.slopuser.ids")" != "slopuser-ids 1
 $1" ] || [ "$(stat -c %a "$IDS/.slopuser.ids")" != 600 ]; then
@@ -455,7 +468,7 @@ $1" ] || [ "$(stat -c %a "$IDS/.slopuser.ids")" != 600 ]; then
 says 0 'added alice (uid 1000, gid 1000)' add alice
 [ ! -e "$IDS/.slopuser.ids" ] || fail "there is a record of used IDs before anything was deleted"
 says 0 'deleted alice' del alice
-record_is '1000 999'
+record_is '1000 1000'
 says 0 'deleted group alice' groupdel alice
 record_is '1000 1000'
 says 0 'added bob (uid 1001, gid 1001)' add bob
@@ -463,7 +476,7 @@ says 0 'deleted bob' del bob
 says 0 'added carol (uid 1002, gid 1002)' add carol
 says 0 'added alice (uid 1000, gid 1000)' add alice 1000 1000
 says 0 'deleted alice' del alice
-record_is '1001 1000'
+record_is '1001 1001'
 says 0 'added group staff (gid 1003)' groupadd staff
 says 0 'deleted group staff' groupdel staff
 says 0 'added group staff (gid 1004)' groupadd staff
@@ -496,6 +509,190 @@ unset SLOPUSER_TEST_HOME_UID
 : >"$IDS/home/plain" || exit 1
 says 1 'cannot add plain' add plain 3001 3001
 [ -f "$IDS/home/plain" ] || fail "add replaced a file in the place of the home directory"
+
+# An account that slopuser 0.1.0 deleted is not in the record, so the new user can get the old ID. The
+# directory with the old files is refused all the same, unless root names the IDs.
+fresh old-home
+says 0 'added alice (uid 1000, gid 1000)' add alice
+echo 'old secret' >"$IDS/home/alice/.letter" || exit 1
+says 0 'deleted alice' del alice
+says 0 'deleted group alice' groupdel alice
+rm "$IDS/.slopuser.ids" || exit 1
+cp "$IDS/passwd" "$SCRATCH/passwd.before" || exit 1
+says 1 "cannot add alice: $IDS/home/alice belongs to user 1000 already and is not empty; move it away, or give it back with its own IDs: slopuser add alice 1000 1000" add alice
+cmp -s "$IDS/passwd" "$SCRATCH/passwd.before" || fail "a refused add changed the database"
+expect_ok grep -qx 'old secret' "$IDS/home/alice/.letter"
+says 0 'added alice (uid 1000, gid 1000)' add alice 1000 1000
+expect_ok grep -qx 'old secret' "$IDS/home/alice/.letter"
+# The group is still there after del.
+says 0 'deleted alice' del alice
+group="cannot add alice: there is already a group alice with the ID 1000; delete it with slopuser groupdel alice"
+export SLOPUSER_TEST_HOME_UID=1000
+says 1 "$group and move $IDS/home/alice away, or keep both with slopuser add alice 1000 1000" add alice
+says 0 'added alice (uid 1000, gid 1000)' add alice 1000 1000
+# If another user has that ID by now, or root has put files there, no user ID fits the directory.
+says 0 'deleted alice' del alice
+unset SLOPUSER_TEST_HOME_UID
+says 0 'added bob (uid 1000, gid 1001)' add bob 1000 1001
+for owner in 1000 0; do
+    export SLOPUSER_TEST_HOME_UID=$owner
+    cp "$IDS/passwd" "$SCRATCH/passwd.before" && cp "$IDS/group" "$SCRATCH/group.before" || exit 1
+    says 1 "$group and move $IDS/home/alice away" add alice
+    proposes_no_ids
+    if ! cmp -s "$IDS/passwd" "$SCRATCH/passwd.before" || ! cmp -s "$IDS/group" "$SCRATCH/group.before"; then
+        fail "a refused add changed the database"
+    fi
+    expect_ok grep -qx 'old secret' "$IDS/home/alice/.letter"
+done
+# What the message says works.
+says 0 'deleted group alice' groupdel alice
+mv "$IDS/home/alice" "$IDS/home/alice.old" || exit 1
+says 0 'added alice (uid 1001, gid 1002)' add alice
+unset SLOPUSER_TEST_HOME_UID
+says 0 'deleted bob' del bob
+says 0 'deleted group bob' groupdel bob
+says 0 'deleted alice' del alice
+says 0 'deleted group alice' groupdel alice
+# A directory that cannot be read counts as not empty.
+mkdir "$IDS/home/closed" && chmod 0 "$IDS/home/closed" || exit 1
+if ls "$IDS/home/closed" >/dev/null 2>&1; then
+    echo "slopuser-test: SKIP: a home directory that cannot be read (running as root?)"
+else
+    says 1 'and is not empty' add closed
+fi
+chmod 0700 "$IDS/home/closed"
+says 0 'added closed (uid 1002, gid 1003)' add closed
+# A link is refused, also if root names the IDs, and also if it leads to an empty directory.
+mkdir "$IDS/elsewhere" && ln -s "$IDS/elsewhere" "$IDS/home/linked" || exit 1
+says 1 'cannot add linked' add linked
+says 1 'cannot add linked' add linked 1000 1000
+[ -L "$IDS/home/linked" ] || fail "add replaced a link in the place of the home directory"
+
+# An add with automatic IDs that was killed can be repeated, whether the directory is still root's or the
+# user's already.
+for owner in 0 1000; do
+    for step in staged:group staged:shadow staged:passwd staged:.slopuser.intent; do
+        fresh killed
+        SLOPUSER_TEST_KILL_AT=$step "$BIN" --root "$IDS" add alice >>"$log" 2>&1
+        status=$?
+        if [ "$status" -ne 137 ] || [ ! -d "$IDS/home/alice" ]; then
+            fail "add with automatic IDs was not killed at $step (status $status)"
+        fi
+        export SLOPUSER_TEST_HOME_UID=$owner
+        says 0 'added alice (uid 1000, gid 1000)' add alice
+        unset SLOPUSER_TEST_HOME_UID
+    done
+    for step in renamed:.slopuser.intent renamed:group renamed:shadow renamed:passwd; do
+        fresh killed
+        SLOPUSER_TEST_KILL_AT=$step "$BIN" --root "$IDS" add alice >>"$log" 2>&1
+        says 1 'cannot add alice: there is already a user alice' add alice
+        says 0 'are valid' check
+    done
+done
+
+# Each refusal of add says what exists, before it looks at the home directory.
+fresh messages
+says 0 'added bob (uid 1000, gid 1000)' add bob
+says 0 'added group staff (gid 1600)' groupadd staff 1600
+mkdir "$IDS/home/carl" && : >"$IDS/home/carl/file" || exit 1
+says 1 'cannot add bob: there is already a user bob' add bob
+says 1 'cannot add bob: there is already a user bob' add bob 1700 1700
+says 1 'cannot add carl: the user ID 1000 belongs to user bob' add carl 1000 1700
+says 1 'cannot add carl: the group ID 1000 is that of user bob' add carl 1700 1000
+says 1 'cannot add carl: the group ID 1600 belongs to group staff' add carl 1700 1600
+says 1 'cannot add carl: the ID 0 is only for root' add carl 0 1700
+says 1 'cannot add carl: the ID 0 is only for root' add carl 1700 0
+says 1 'cannot add staff: there is already a group staff with the ID 1600; delete it with slopuser groupdel staff, or keep it with slopuser add staff UID 1600' add staff 1700 1700
+# An empty directory of root is no obstacle for any ID; a link is one for all.
+staff="cannot add staff: there is already a group staff with the ID 1600; delete it with slopuser groupdel staff"
+mkdir "$IDS/home/staff" || exit 1
+says 1 "$staff, or keep it with slopuser add staff UID 1600" add staff
+rmdir "$IDS/home/staff" && ln -s "$IDS/home/carl" "$IDS/home/staff" || exit 1
+says 1 "$staff and move $IDS/home/staff away" add staff
+proposes_no_ids
+rm "$IDS/home/staff" || exit 1
+# Neither way out works for the group of another user.
+printf 'dave:x:1650:\n' >>"$IDS/group"
+printf 'erin:x:1650:1650:erin:/home/erin:/bin/slopsh\n' >>"$IDS/passwd"
+says 1 'cannot add dave: there is already a group dave with the ID 1650, which is that of user erin' add dave 1700 1700
+proposes_no_ids
+
+# The IDs of the directory are proposed only if add would take them.
+export SLOPUSER_TEST_HOME_UID=1500 SLOPUSER_TEST_HOME_GID=1501
+says 1 "cannot add carl: $IDS/home/carl belongs to user 1500, not to the new user 1700; move it away, or give it back with its own IDs: slopuser add carl 1500 1501" add carl 1700 1700
+moved="cannot add carl: $IDS/home/carl belongs to user 1500, not to the new user 1700; move it away"
+for gid in 0 1000 1600; do
+    export SLOPUSER_TEST_HOME_GID=$gid
+    says 1 "$moved" add carl 1700 1700
+    proposes_no_ids
+done
+export SLOPUSER_TEST_HOME_UID=1000 SLOPUSER_TEST_HOME_GID=1501
+says 1 "$IDS/home/carl belongs to user 1000, not to the new user 1700; move it away" add carl 1700 1700
+proposes_no_ids
+says 0 'added group carl (gid 1800)' groupadd carl 1800
+export SLOPUSER_TEST_HOME_UID=1500 SLOPUSER_TEST_HOME_GID=1800
+says 1 "$moved, or give it back with its own IDs: slopuser add carl 1500 1800" add carl 1700 1800
+export SLOPUSER_TEST_HOME_GID=1501
+says 1 "$moved" add carl 1700 1800
+proposes_no_ids
+# Root can give a directory of its own to the new user.
+export SLOPUSER_TEST_HOME_UID=0 SLOPUSER_TEST_HOME_GID=0
+says 1 "cannot add carl: $IDS/home/carl belongs to user 0, not to the new user 1700; move it away, or give it to the new user first: chown 1700:1800 $IDS/home/carl, then slopuser add carl 1700 1800" add carl 1700 1800
+export SLOPUSER_TEST_HOME_UID=1700 SLOPUSER_TEST_HOME_GID=1800
+says 0 'added carl (uid 1700, gid 1800)' add carl 1700 1800
+unset SLOPUSER_TEST_HOME_UID SLOPUSER_TEST_HOME_GID
+
+# del also records the primary group ID if there is no group with it.
+fresh lost-group
+printf 'hand:x:1000:1005:hand:/home/hand:/bin/slopsh\n' >>"$IDS/passwd"
+printf 'hand:!:19000:0:99999:7:::\n' >>"$IDS/shadow"
+says 0 'deleted hand' del hand
+record_is '1000 1005'
+says 0 'added next (uid 1001, gid 1006)' add next
+# A group ID of a user is in use, also if no group has it.
+fresh own-group
+printf 'eve:x:1000:1000:eve:/home/eve:/bin/slopsh\n' >>"$IDS/passwd"
+printf 'eve:!:19000:0:99999:7:::\n' >>"$IDS/shadow"
+says 0 'added group staff (gid 1001)' groupadd staff
+says 0 'added next (uid 1001, gid 1002)' add next
+# eve UID GID: new files with the user eve, who has no group. The IDs are written as given.
+eve() {
+    fresh eve
+    printf 'eve:x:%s:%s:eve:/home/eve:/bin/slopsh\n' "$1" "$2" >>"$IDS/passwd"
+    printf 'eve:!:19000:0:99999:7:::\n' >>"$IDS/shadow"
+}
+# The readers of the files accept zeros before a number, as many as the line has room for. The ID is the same.
+for digits in 5 31 32 33 3000; do
+    padded=$(printf "%0${digits}d" 1000)
+    eve 1200 "$padded"
+    says 0 'are valid' check
+    says 0 'added group staff (gid 1001)' groupadd staff
+    eve 1200 "$padded"
+    says 1 'the group ID 1000 is that of user eve' add next 1300 1000
+    says 0 'deleted eve' del eve
+    record_is '1200 1000'
+    says 0 'added group staff (gid 1001)' groupadd staff
+    eve "$padded" 1200
+    says 1 'the user ID 1000 belongs to user eve' add next 1000 1300
+    says 0 'added next (uid 1001, gid 1201)' add next
+    says 0 'deleted eve' del eve
+    highest=$(printf "%0${digits}d" 4294967294)
+    eve 1200 "$highest"
+    says 0 'are valid' check
+    says 1 'no automatic group ID is left' groupadd staff
+    says 0 'deleted eve' del eve
+    record_is '1200 4294967294'
+    says 1 'no automatic group ID is left' groupadd staff
+done
+# An account with a damaged group ID can be deleted, and then the files are valid again.
+for damaged in abc '' 4294967295 99999999999999999999999999999999999 "$(printf '%040d' 1000)x" +1000 ' 1000'; do
+    eve 1000 "$damaged"
+    says 1 'invalid gid' check
+    says 0 'deleted eve' del eve
+    record_is '1000 999'
+    says 0 'are valid' check
+done
+
 IDS=$KEPT_IDS
 # A record that slopuser did not write is refused, and nothing changes.
 cp -p "$IDS/.slopuser.ids" "$SCRATCH/ids.good" || exit 1
@@ -513,15 +710,21 @@ for text in '' 'garbage\n' 'slopuser-ids 1\n' 'slopuser-ids 2\n1000 1000\n' 'slo
 done
 rm -f "$IDS/.slopuser.ids"
 ln -s "$SCRATCH/ids.good" "$IDS/.slopuser.ids"
-says 1 "$IDS/.slopuser.ids: " add dave
-says 1 "$IDS/.slopuser.ids: " del carol
+for command in 'add dave' 'groupadd dave' 'del carol' 'groupdel staff' check; do
+    # shellcheck disable=SC2086
+    says 1 "$IDS/.slopuser.ids: a link, which slopuser never makes; remove it if no files of deleted users and groups are left" $command
+done
 rm -f "$IDS/.slopuser.ids"
 if ! cmp -s "$IDS/passwd" "$SCRATCH/ids.passwd" || ! cmp -s "$IDS/group" "$SCRATCH/ids.group"; then
     fail "a refused edit changed the database"
 fi
 # No ID is left after the highest one.
 printf 'slopuser-ids 1\n4294967294 1000\n' >"$IDS/.slopuser.ids"
-says 1 'cannot choose uid/gid' add dave
+left="is left: 4294967294, the highest possible one, is in use, or was used and is in $IDS/.slopuser.ids"
+says 1 "cannot choose uid/gid: no automatic user ID $left; name the IDs: slopuser add NAME UID GID" add dave
+printf 'slopuser-ids 1\n1000 4294967294\n' >"$IDS/.slopuser.ids"
+says 1 "cannot choose uid/gid: no automatic group ID $left; name the IDs: slopuser add NAME UID GID" add dave
+says 1 "cannot choose gid: no automatic group ID $left; name the ID: slopuser groupadd NAME GID" groupadd dave
 says 0 'added dave (uid 2000, gid 2000)' add dave 2000 2000
 if run passwd ghost <<EOF
 secret
@@ -856,7 +1059,7 @@ rm -f "$ETC/.slopuser.ids"
 SLOPUSER_TEST_KILL_AT=renamed:.slopuser.ids "$BIN" --root "$ETC" del crash >>"$log" 2>&1
 status=$?
 if [ "$status" -ne 137 ] || ! db_unchanged || [ -n "$(leftovers)" ] || ! run check ||
-        [ "$(tail -n 1 "$ETC/.slopuser.ids")" != "3700 999" ]; then
+        [ "$(tail -n 1 "$ETC/.slopuser.ids")" != "3700 3700" ]; then
     fail "del killed at renamed:.slopuser.ids (status $status): $(cat "$ETC/.slopuser.ids")"
 fi
 

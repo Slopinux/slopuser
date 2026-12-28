@@ -1,8 +1,8 @@
 # slopuser (login, getty, passwd, slopuser) decisions
 
-Decisions that apply only to slopuser (login, getty, passwd, slopuser). Numbers are shared with every other
-decision file; the rules and the index of all decisions are in
-[docs/DECISIONS.md](https://github.com/Slopinux/slopinux/blob/main/docs/DECISIONS.md).
+Decisions that apply only to slopuser (login, getty, passwd, slopuser). New ones are numbered
+`slopuser-NNN`. The older `D-NNN` entries keep their numbers; their index is in
+[docs/DECISIONS.md](https://github.com/Slopinux/slopinux/blob/main/docs/DECISIONS.md) of the main repository.
 
 ---
 
@@ -663,10 +663,12 @@ D-161 scopes the last database diagnostic to the calling thread.
 - **Date:** 2026-12-28 · **Status:** proposed for review.
 - **Problem:** `add` and `groupadd` took the highest ID in `passwd` or `group` plus one. `del` keeps the home
   directory. So after the newest user was deleted, the next one got the same ID and owned the old files (#586).
-- **Choice:** `/etc/.slopuser.ids` has the highest user ID and the highest group ID that were deleted: a header
-  and the line `UID GID`, root's and 0600. `del` and `groupdel` write it before they change the database, with
-  the same atomic writer, and only when a number grows. An automatic ID is higher than these numbers and than
-  all that are in use. After a crash in between an ID may be passed over, but none is given twice.
+- **Choice:** `/etc/.slopuser.ids` has the highest user ID and the highest group ID that were deleted: a
+  header and the line `UID GID`, root's and 0600. The primary group ID of a deleted user counts too, even if
+  no group has it. `del` and `groupdel` write it before they change the database, with the same atomic writer,
+  and only when a number grows. An automatic ID is higher than these numbers and than all that are in use,
+  also than a user's group ID that no group has.
+  After a crash in between an ID may be passed over, but none is given twice.
 - **Root may name an old ID**, as in `slopuser add alice 1000 1000`, to give a user their files back.
 - **A record that is not exactly what `slopuser` writes** is refused, as is one that is a link, that others may
   write, or that is not root's. Then there is no automatic ID and no deletion, `check` reports it, and the
@@ -674,8 +676,10 @@ D-161 scopes the last database diagnostic to the calling thread.
 - **Alternatives:** the owners of the directories in `/home`: needs no file, but misses files in other places
   and a home that root has moved. Deleting the home with the user: data would be lost without a question.
   Keeping the deleted name in `passwd`: every program that reads it would have to know that.
-- **Limits:** accounts that were deleted before this version are not in the record. If the highest possible ID,
-  4294967294, was deleted, root must name each new ID.
+- **Limits:** `slopuser` 0.1.0 wrote no record. So the ID of an account that it deleted can be given again, and
+  the new user then owns the old files outside the home directory. For the home directory see slopuser-002.
+  If the highest possible ID, 4294967294, was used, root must name each new ID; the message says how. Whether
+  automatic IDs get an upper limit is open.
 
 ## slopuser-002 — A new user does not get the home directory of another ID
 
@@ -683,16 +687,27 @@ D-161 scopes the last database diagnostic to the calling thread.
 - **Problem:** `add` took any existing `/home/NAME` and gave it to the new user. `del` keeps the home directory, so
   a new user with a deleted user's name could enter the old one, read what its modes allow others and delete the
   files directly in it (slopinux#595). slopuser-001 does not prevent this: the ID is new, but not the name.
-- **Choice:** an existing home directory has to belong to the new user's ID already. Otherwise `add` changes nothing,
-  and its message names the directory, its owner and both ways out: move it away, or give it back with
-  `slopuser add NAME UID GID` and the old IDs. This replaces "an existing one is adopted" in D-083.
-- **One exception: an empty directory of root.** An `add` that is killed between making the directory and giving it
-  to the user leaves such a one. Without the exception the first setup of a computer could not be repeated after a
-  power cut. There is nothing in it to read.
-- **Not a directory:** a file in the place of the home directory is refused too. Before, `add` gave it to the user.
+- **Choice:** `add` takes an existing home directory only in these cases:
+  - `add NAME`, with automatic IDs: the directory is **empty**, and it belongs to root or to the new ID.
+  - `add NAME UID GID`, with IDs that root names: the same, and also a directory with files if it belongs to
+    that UID. So root gives a user their files back.
+
+  Everything else is refused and nothing changes: a directory of another ID, a directory of root with files,
+  a link, a file. This replaces "an existing one is adopted" in D-083.
+- **Why an empty one is accepted:** an `add` that is killed leaves one, which is still root's or already the
+  user's. Without this the first setup of a computer could not be repeated after a power cut. There is
+  nothing in it to read. A directory that cannot be read counts as not empty.
+- **Why the same ID is not enough:** an account that `slopuser` 0.1.0 deleted is not in the record of
+  slopuser-001, nor is any if root removed the record. Then the automatic ID can be the old one, and the
+  directory belongs to it. The files in it are the sign that somebody had it.
+- **The message** names the directory, its owner and the ways out: move it away, or give it back with
+  `slopuser add NAME UID GID` and its own IDs. That command is named only if it works, so not if one of the
+  IDs is in use or is root's. For a directory of root it is `chown UID:GID` first, and then `add` with
+  these IDs. If the old group is left too, the message names that first, and `add` with the group's ID only if
+  the directory allows it.
 - **Alternatives:** a warning only: the files are readable by then. Refusing every existing directory: root could
-  not give a user their files back.
-- **Limits:** only the directory's own owner is compared, not the files in it. A directory that root made for the
-  user and put files into, for example from a backup, must get the user's ID first (`chown`).
+  not give a user their files back, and a killed `add` could not be repeated.
+- **Limits:** only the directory's own owner is compared, not the files in it. If root names an old ID by
+  mistake, the new user gets the directory of that ID if it has their name.
   If an `add` was killed after it gave the directory to its user, and another user got that ID since, root has to
   remove the empty directory.

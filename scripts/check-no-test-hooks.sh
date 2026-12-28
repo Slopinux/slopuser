@@ -4,7 +4,7 @@
 #
 # The test builds of slopuser and passwd (-DSLOPUSER_TEST, -DSLOPPASSWD_TEST) read
 # fault-injection variables (SLOPUSER_TEST_KILL_AT, _TERM_AT, _LOCK_WAIT, _FAIL_WRITE,
-# _FAIL_SYNC, _HOME_UID) and passwd-test accepts --euid and --fail-drop to simulate identities and
+# _FAIL_SYNC, _HOME_UID, _HOME_GID) and passwd-test accepts --euid and --fail-drop to simulate identities and
 # failed privilege drops. None of that may reach an installed binary. The Makefile runs
 # this on slopuser, passwd, login and login-verify (and their UBSan builds) as part of
 # their audit step, and on the library in the rule that makes it, so a build that would
