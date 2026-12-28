@@ -1507,13 +1507,30 @@ static int no_id_left(const char *root, const char *kind, const char *way_out)
     return -1;
 }
 
+/* Raise `maximum` to the highest ID in the field `index` of the file. */
+static void raise_to_highest(const struct text_file *file, unsigned int index, unsigned long *maximum)
+{
+    const char *line = file->data;
+
+    while (line != NULL && *line != '\0') {
+        const char *end = strchr(line, '\n');
+        size_t length = end == NULL ? strlen(line) : (size_t)(end - line);
+        unsigned long id;
+
+        if (length > 0 && field_is_uint(line, length, index, &id) == 0 && id > *maximum)
+            *maximum = id;
+        if (end == NULL)
+            break;
+        line = end + 1;
+    }
+}
+
 int db_next_uid(const char *root, const char *way_out, uid_t *value)
 {
     struct text_file file;
     struct used_ids ids;
     char path[4096];
     unsigned long maximum;
-    char *line;
 
     if (load_ids(root, path, sizeof path, &ids) != 0 ||
         user_line(path, sizeof path, root) != 0)
@@ -1521,18 +1538,7 @@ int db_next_uid(const char *root, const char *way_out, uid_t *value)
     maximum = ids.uid;
     if (db_read(path, &file) != 0)
         return -1;
-    for (line = file.data; line != NULL && *line != '\0'; ) {
-        char *end = strchr(line, '\n');
-        size_t line_length = end == NULL ? strlen(line) : (size_t)(end - line);
-        unsigned long id;
-
-        if (line_length > 0 && field_is_uint(line, line_length, 2, &id) == 0 &&
-            id > maximum)
-            maximum = id;
-        if (end == NULL)
-            break;
-        line = end + 1;
-    }
+    raise_to_highest(&file, 2, &maximum);
     free(file.data);
     if (maximum >= 4294967294UL)
         return no_id_left(root, "user", way_out);
@@ -1546,7 +1552,6 @@ int db_next_gid(const char *root, const char *way_out, gid_t *value)
     struct used_ids ids;
     char path[4096];
     unsigned long maximum;
-    char *line;
 
     if (load_ids(root, path, sizeof path, &ids) != 0 ||
         group_line(path, sizeof path, root) != 0)
@@ -1554,18 +1559,12 @@ int db_next_gid(const char *root, const char *way_out, gid_t *value)
     maximum = ids.gid;
     if (db_read(path, &file) != 0)
         return -1;
-    for (line = file.data; line != NULL && *line != '\0'; ) {
-        char *end = strchr(line, '\n');
-        size_t line_length = end == NULL ? strlen(line) : (size_t)(end - line);
-        unsigned long id;
-
-        if (line_length > 0 && field_is_uint(line, line_length, 2, &id) == 0 &&
-            id > maximum)
-            maximum = id;
-        if (end == NULL)
-            break;
-        line = end + 1;
-    }
+    raise_to_highest(&file, 2, &maximum);
+    free(file.data);
+    /* A user may have a group ID that no group has. */
+    if (user_line(path, sizeof path, root) != 0 || db_read(path, &file) != 0)
+        return -1;
+    raise_to_highest(&file, 3, &maximum);
     free(file.data);
     if (maximum >= 4294967294UL)
         return no_id_left(root, "group", way_out);
@@ -2346,11 +2345,12 @@ int db_del_user(const char *root, const char *name)
         errno = ENOENT;
         goto fail;
     }
-    if (field_is_uint(line, length, 2, &uid) != 0 ||
-        field_is_uint(line, length, 3, &gid) != 0) {
+    if (field_is_uint(line, length, 2, &uid) != 0) {
         errno = EINVAL;
         goto fail;
     }
+    if (field_is_uint(line, length, 3, &gid) != 0)
+        gid = 0;  /* damaged, so there is none to record; the account can still be deleted */
     if (remove_line(&passwd, line, length) != 0)
         goto fail;
     line = find_line(&shadow, name, &length);

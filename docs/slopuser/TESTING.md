@@ -50,7 +50,8 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](https://g
   state refuses the change untouched (D-194). A refused shadow edit and
   SIGKILL at `staged:shadow` must preserve both shadow and the attempt file.
   A new user or group must get a higher ID than any deleted one, unless root names the ID (#586,
-  slopuser-001). That includes the primary group ID of a deleted user, even if no group has it.
+  slopuser-001). That includes the primary group ID of a user or a deleted user, even if no group has it. An
+  account with a damaged group ID can be deleted.
   `/etc/.slopuser.ids` must be what `slopuser` writes, byte for byte; otherwise `add`, `del`, `groupadd`,
   `groupdel` and `check` refuse it and change nothing, and the message says when it may be removed. A `del`
   that fails or is killed at that file leaves the account as it was. When no automatic ID is left, the

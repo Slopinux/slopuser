@@ -649,6 +649,20 @@ printf 'hand:!:19000:0:99999:7:::\n' >>"$IDS/shadow"
 says 0 'deleted hand' del hand
 record_is '1000 1005'
 says 0 'added next (uid 1001, gid 1006)' add next
+# A group ID of a user is in use, also if no group has it.
+fresh own-group
+printf 'eve:x:1000:1000:eve:/home/eve:/bin/slopsh\n' >>"$IDS/passwd"
+printf 'eve:!:19000:0:99999:7:::\n' >>"$IDS/shadow"
+says 0 'added group staff (gid 1001)' groupadd staff
+says 0 'added next (uid 1001, gid 1002)' add next
+# An account with a damaged group ID can be deleted, and then the files are valid again.
+fresh damaged
+printf 'eve:x:1000:abc:eve:/home/eve:/bin/slopsh\n' >>"$IDS/passwd"
+printf 'eve:!:19000:0:99999:7:::\n' >>"$IDS/shadow"
+says 1 'invalid gid' check
+says 0 'deleted eve' del eve
+record_is '1000 999'
+says 0 'are valid' check
 
 IDS=$KEPT_IDS
 # A record that slopuser did not write is refused, and nothing changes.

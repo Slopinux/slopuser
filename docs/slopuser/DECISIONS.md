@@ -666,7 +666,8 @@ D-161 scopes the last database diagnostic to the calling thread.
 - **Choice:** `/etc/.slopuser.ids` has the highest user ID and the highest group ID that were deleted: a
   header and the line `UID GID`, root's and 0600. The primary group ID of a deleted user counts too, even if
   no group has it. `del` and `groupdel` write it before they change the database, with the same atomic writer,
-  and only when a number grows. An automatic ID is higher than these numbers and than all that are in use.
+  and only when a number grows. An automatic ID is higher than these numbers and than all that are in use,
+  also than a user's group ID that no group has.
   After a crash in between an ID may be passed over, but none is given twice.
 - **Root may name an old ID**, as in `slopuser add alice 1000 1000`, to give a user their files back.
 - **A record that is not exactly what `slopuser` writes** is refused, as is one that is a link, that others may
