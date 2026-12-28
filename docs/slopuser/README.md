@@ -29,7 +29,8 @@ take the IDs, check them and drop its privileges.
 ### Changing the interface
 
 The interface is everything in the table and which accounts are refused. It connects two
-packages that are released from two repositories: `slopuser` here and `slopgfx`, when it has moved.
+packages that are released from two repositories: `slopuser` here and `slopgfx` in
+[its own](https://github.com/Slopinux/slopgfx).
 
 - **Who:** it belongs to this repository. A change needs a new decision in
   [DECISIONS.md](https://github.com/Slopinux/slopinux/blob/main/docs/DECISIONS.md) that amends D-239, with a security review, and the owner's
