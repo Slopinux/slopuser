@@ -411,7 +411,7 @@ static void test_login_path(void)
         size_t part = sizeof long_home - 2 - i;
 
         if (part > 200)
-            part = 200;
+            part = part == 201 ? 199 : 200; /* one byte alone cannot be another directory */
         long_home[i] = '/';
         memset(long_home + i + 1, 'd', part);
         i += 1 + part;
