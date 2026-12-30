@@ -25,7 +25,8 @@ def exercise(vm):
             pending += data
             if b"logout-test: FAIL" in pending or b"test did not stop, sending SIGKILL" in pending:
                 raise RuntimeError(f"first cleanup check failed: {pending[-2000:]!r}")
-        pending = pending.split(marker, 1)[1]
+        before, pending = pending.split(marker, 1)
+        return before
 
     def send(line):
         vm.stdin.write(line + b"\r")
@@ -95,7 +96,11 @@ def exercise(vm):
     expect(b"still-running\r\n", 15)
     vm.stdin.write(b"\x03")
     vm.stdin.flush()
-    expect(b"slopinit: test exited (status 33280)")
+    expect(b"slopinit: test exited (status ")
+    # Ended by itself with 128 + SIGINT. slopinit 0.1.1 and older print the value of waitpid.
+    status = expect(b")")
+    if status not in (b"130", b"33280"):
+        raise RuntimeError(f"the session ended with status {status!r}")
     expect(b"login (ttyS0): ")
     print("logout: PASS after Ctrl+Z and Ctrl+C in an exec replacement")
 
@@ -126,6 +131,12 @@ if [ -f /run/checking ]; then
     exit 1
 fi
 echo checking >/run/checking
+# While a program has the console, slopinit 0.1.2 and newer write only into the journal how it ended.
+journal=/var/log/slop/journal.log
+until strings "$journal" | grep -q -F "slopinit: started test (pid $$)"; do sleep 1; done
+for line in 'slopinit: test did not stop' 'slopinit: stopping test' 'slopinit: test exited'; do
+    strings "$journal" | grep -F "$line" | tail -n 1
+done
 if [ ! -f /etc/shadow ]; then
     echo 'root:!:20000:0:99999:7:::' >/etc/shadow
     chmod 600 /etc/shadow
