@@ -1113,6 +1113,25 @@ static void test_valid_name(void)
 
 int main(int argc, char **argv)
 {
+    /* QEMU login test: leave a new session behind. Report the PID only
+     * after setsid succeeds, before the calling shell logs out. */
+    if (argc == 2 && strcmp(argv[1], "detach") == 0) {
+        int ready[2];
+        char ch;
+        pid_t child;
+
+        if (pipe(ready) != 0 || (child = fork()) < 0)
+            return 1;
+        if (child == 0) {
+            if (setsid() < 0 || write(ready[1], "x", 1) != 1)
+                _exit(1);
+            (void)sleep(120);
+            _exit(0);
+        }
+        if (close(ready[1]) != 0 || read(ready[0], &ch, 1) != 1)
+            return 1;
+        return printf("%d\n", (int)child) < 0;
+    }
     if (argc == 4 && strcmp(argv[1], "verify") == 0) {
         int result = auth_verify_password(argv[3], argv[2]);
 

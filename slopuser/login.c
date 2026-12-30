@@ -1,19 +1,26 @@
 /*
  * login: authenticate a user against the shadow database and start their shell
  * (Stage 6 #5b). slopinit runs getty on the console; getty execs login with the
- * user name, and login replaces itself with the shell after dropping privileges.
+ * user name. A child drops privileges and starts the shell. Its parent reaps
+ * the whole login tree, including children that start a new session.
  * A failed attempt is journaled through the root-only ingest socket with the fixed
  * service name "login" and ends after a two-second delay. Exiting the shell ends
  * the login process, so slopinit restarts getty and the login prompt returns.
  */
 
+#include <dirent.h>
 #include <errno.h>
+#include <stdint.h>
+#include <signal.h>
 #include <pwd.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/prctl.h>
+#include <sys/signalfd.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -37,6 +44,99 @@ static void sleep_retry(void)
     remaining.tv_nsec = 0;
     while (nanosleep(&remaining, &remaining) != 0 && errno == EINTR)
         ;
+}
+
+/* Linux prctl(2) and waitpid(2), including children with a non-SIGCHLD
+ * exit signal. A process group alone cannot catch setsid descendants. */
+#define LOGIN_SUBREAPER 36
+#define LOGIN_WALL 0x40000000
+
+/* /proc only suggests PIDs. A positive PID and a waitpid result of zero
+ * prove this is our live child. With a single reaper it cannot be recycled
+ * before kill: even if it exits now it stays a zombie until we wait. */
+static int stop_children(void)
+{
+    DIR *dir = opendir("/proc");
+    struct dirent *entry;
+    int stopped = 0;
+
+    if (dir == NULL)
+        return -1;
+    while ((entry = readdir(dir)) != NULL) {
+        const char *s = entry->d_name;
+        int pid = 0;
+
+        while (*s >= '0' && *s <= '9' && pid <= (INT32_MAX - 9) / 10)
+            pid = pid * 10 + (*s++ - '0');
+        if (*s != '\0' || pid <= 1)
+            continue;
+        if (waitpid(pid, NULL, WNOHANG | LOGIN_WALL) == 0 &&
+            (kill(pid, SIGKILL) == 0 || errno == ESRCH))
+            stopped = 1;
+    }
+    return closedir(dir) == 0 ? stopped : -1;
+}
+
+static void finish_session(void)
+{
+    for (;;) {
+        pid_t pid = waitpid(-1, NULL, WNOHANG | LOGIN_WALL);
+
+        if (pid > 0)
+            continue;
+        if (pid < 0 && errno == ECHILD)
+            return;
+        /* Killing a parent can expose another generation. Never hand a
+         * terminal back while a child remains, even if /proc is busy. */
+        if (stop_children() <= 0)
+            sleep_retry();
+    }
+}
+
+/* Only the child returns. The root monitor never executes a user command. */
+static int start_session(void)
+{
+    sigset_t events, blocked, previous;
+    struct signalfd_siginfo info;
+    pid_t shell;
+    int fd, status, result = 1;
+
+    if (sigemptyset(&events) != 0 || sigaddset(&events, SIGCHLD) != 0 ||
+        sigaddset(&events, SIGHUP) != 0 || sigaddset(&events, SIGTERM) != 0)
+        return -1;
+    blocked = events;
+    if (sigaddset(&blocked, SIGINT) != 0 || sigaddset(&blocked, SIGQUIT) != 0 ||
+        sigaddset(&blocked, SIGTSTP) != 0 || sigaddset(&blocked, SIGTTOU) != 0 ||
+        sigaddset(&blocked, SIGTTIN) != 0 ||
+        sigprocmask(SIG_BLOCK, &blocked, &previous) != 0 ||
+        prctl(LOGIN_SUBREAPER, 1, 0, 0, 0) != 0)
+        return -1;
+    fd = signalfd(-1, &events, SFD_CLOEXEC);
+    if (fd < 0)
+        return -1;
+    shell = fork();
+    if (shell < 0)
+        return -1;
+    if (shell == 0) {
+        if (close(fd) != 0)
+            return -1;
+        return sigprocmask(SIG_SETMASK, &previous, NULL);
+    }
+    for (;;) {
+        pid_t pid = waitpid(-1, &status, WNOHANG | LOGIN_WALL);
+
+        if (pid == shell) {
+            result = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+            break;
+        }
+        if (pid > 0 || (pid < 0 && errno == EINTR))
+            continue;
+        if (pid < 0 || read(fd, &info, sizeof info) != (ssize_t)sizeof info ||
+            info.ssi_signo != SIGCHLD)
+            break;
+    }
+    finish_session();
+    _exit(result);
 }
 
 static int read_user_name(char *name, size_t size)
@@ -182,6 +282,10 @@ int main(int argc, char **argv)
     envp[6] = pwd_env;
     envp[7] = NULL;
 
+    if (start_session() != 0) {
+        (void)fprintf(stderr, "login: cannot supervise session: %s\n", strerror(errno));
+        return 1;
+    }
     if (auth_drop_privileges(account.pw_uid, account.pw_gid) != 0) {
         (void)fprintf(stderr, "login: cannot drop privileges: %s\n",
                       strerror(errno));

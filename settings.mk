@@ -17,5 +17,10 @@ UBSAN_PROGRAMS   := slopuser-ubsan slopuser-test-ubsan login-ubsan login-verify-
 
 # As root, and with passwd set-user-ID root: what the host suites may not do. The script makes and
 # checks many password hashes, each of 600000 rounds, which is slow without KVM.
-$(eval $(call BOOT_TEST,slopuser,tests/slopuser/boot.sl,$(RELEASE_PROGRAMS)))
+$(eval $(call BOOT_TEST,slopuser,tests/slopuser/boot.sl,$(RELEASE_PROGRAMS) slopuser-auth-test))
 boot-test-slopuser: TIMEOUT := $(call qemu_timeout,300)
+
+QEMU_SUITES += run-test-logout
+.PHONY: run-test-logout
+run-test-logout: $(GETTY_AUDIT) $(LOGIN_AUDIT) $(SLOPUSER_AUDIT) $(SLOPUSER_AUTH_TEST_AUDIT)
+	@$(PYTHON) scripts/tests/logout.py "$(BUILD)" "$(KERNEL)"

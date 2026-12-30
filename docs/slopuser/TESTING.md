@@ -1,5 +1,11 @@
 # slopuser tests
 
+`make run-test-logout` boots the component with the SDK's PID 1 on ttyS0.
+An ordinary user leaves a background job and a detached session behind.
+After both `logout` and SIGKILL of the shell, log in again through the same
+getty service, check that both PIDs are gone and run commands at the new
+prompt. `boot-test-slopuser` also checks cleanup with pipes instead of a tty.
+
 Shared rules, deadlines and quality gates: [TESTING.md](https://github.com/Slopinux/slopinux/blob/main/docs/TESTING.md). Statements that cite
 STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](https://github.com/Slopinux/slopinux/blob/main/docs/STATUS-ARCHIVE.md).
 
