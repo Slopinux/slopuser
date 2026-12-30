@@ -1,19 +1,27 @@
 /*
  * login: authenticate a user against the shadow database and start their shell
  * (Stage 6 #5b). slopinit runs getty on the console; getty execs login with the
- * user name, and login replaces itself with the shell after dropping privileges.
+ * user name. A child drops privileges and starts the shell. Its parent reaps
+ * the whole login tree, including children that start a new session.
  * A failed attempt is journaled through the root-only ingest socket with the fixed
  * service name "login" and ends after a two-second delay. Exiting the shell ends
  * the login process, so slopinit restarts getty and the login prompt returns.
  */
 
+#include <dirent.h>
+#include <poll.h>
 #include <errno.h>
+#include <stdint.h>
+#include <signal.h>
 #include <pwd.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/prctl.h>
+#include <sys/signalfd.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -37,6 +45,197 @@ static void sleep_retry(void)
     remaining.tv_nsec = 0;
     while (nanosleep(&remaining, &remaining) != 0 && errno == EINTR)
         ;
+}
+
+/* Linux prctl(2) and waitpid(2), including children with a non-SIGCHLD
+ * exit signal. A process group alone cannot catch setsid descendants. */
+#define LOGIN_SUBREAPER 36
+#define LOGIN_WALL 0x40000000
+
+/* /proc only suggests PIDs. A positive PID and a waitpid result of zero
+ * prove this is our live child. With a single reaper it cannot be recycled
+ * before kill: even if it exits now it stays a zombie until we wait. */
+static int stop_children(void)
+{
+    DIR *dir = opendir("/proc");
+    struct dirent *entry;
+    int error = 0;
+
+    if (dir == NULL)
+        return -1;
+    for (;;) {
+        const char *s;
+        int pid = 0;
+
+        errno = 0;
+        entry = readdir(dir);
+        if (entry == NULL) {
+            error = errno;
+            break;
+        }
+        s = entry->d_name;
+        while (*s >= '0' && *s <= '9' && pid <= (INT32_MAX - 9) / 10)
+            pid = pid * 10 + (*s++ - '0');
+        if (*s != '\0' || pid <= 1)
+            continue;
+        pid_t child;
+        do {
+            child = waitpid(pid, NULL, WNOHANG | LOGIN_WALL);
+        } while (child < 0 && errno == EINTR);
+        if ((child < 0 && errno != ECHILD) ||
+            (child == 0 && kill(pid, SIGKILL) != 0 && errno != ESRCH)) {
+            error = errno;
+            break;
+        }
+    }
+    if (closedir(dir) != 0 && error == 0)
+        return -1;
+    errno = error;
+    return error == 0 ? 0 : -1;
+}
+
+/* A child exit can expose the next generation immediately. Keep a timeout
+ * for children that send no SIGCHLD or remain in uninterruptible sleep. */
+static int wait_for_cleanup(int fd)
+{
+    struct pollfd event = {.fd = fd, .events = POLLIN};
+    struct signalfd_siginfo info;
+    int ready = poll(&event, 1, 100);
+
+    if (ready == 0 || (ready < 0 && errno == EINTR))
+        return 0;
+    if (ready < 0)
+        return -1;
+    if (event.revents & POLLIN) {
+        ssize_t n = read(fd, &info, sizeof info);
+        if (n == (ssize_t)sizeof info || (n < 0 && errno == EINTR))
+            return 0;
+        if (n < 0)
+            return -1;
+    }
+    errno = EIO;
+    return -1;
+}
+
+static void finish_session(int fd)
+{
+    int reported = 0;
+
+    for (;;) {
+        pid_t pid = waitpid(-1, NULL, WNOHANG | LOGIN_WALL);
+
+        if (pid > 0 || (pid < 0 && errno == EINTR))
+            continue;
+        if (pid < 0 && errno == ECHILD)
+            return;
+        /* Killing a parent can expose another generation. Never hand a
+         * terminal back while a child remains, even if /proc is busy. */
+        const char *failure = NULL;
+        if (pid < 0)
+            failure = "waitpid";
+        else if (stop_children() != 0)
+            failure = "/proc child scan";
+        else if (wait_for_cleanup(fd) != 0)
+            failure = "signalfd";
+        if (failure != NULL) {
+            if (!reported)
+                (void)fprintf(stderr, "login: session cleanup (%s): %s; retrying\n",
+                              failure, strerror(errno));
+            reported = 1;
+            sleep_retry();
+        } else {
+            reported = 0;
+        }
+    }
+}
+
+/* Keep the interactive shell's process group orphaned in the job-control
+ * sense, as when login exec'd the shell directly. The shell inherits the
+ * original tty session; only its waiting parent leaves that session. Thus
+ * Ctrl+Z cannot strand a command substitution or a job under set +m.
+ * The outer subreaper still adopts all descendants when this waiter exits. */
+static int fork_tty_shell(void)
+{
+    int gate[2], status;
+    pid_t shell, done;
+    char started;
+
+    if (prctl(PR_SET_PDEATHSIG, SIGKILL, 0, 0, 0) != 0 || pipe(gate) != 0)
+        return -1;
+    shell = fork();
+    if (shell < 0) {
+        int error = errno;
+        (void)close(gate[0]);
+        (void)close(gate[1]);
+        errno = error;
+        return -1;
+    }
+    if (shell == 0) {
+        if (close(gate[1]) != 0 || read(gate[0], &started, 1) != 1 ||
+            close(gate[0]) != 0)
+            _exit(1);
+        return 0;
+    }
+    if (close(gate[0]) != 0 || setsid() < 0 || write(gate[1], "x", 1) != 1 ||
+        close(gate[1]) != 0)
+        _exit(1);
+    do {
+        done = waitpid(shell, &status, 0);
+    } while (done < 0 && errno == EINTR);
+    if (done != shell)
+        _exit(1);
+    _exit(WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status));
+}
+
+/* Only the child returns. The root monitor never executes a user command. */
+static int start_session(void)
+{
+    sigset_t events, blocked, previous;
+    struct signalfd_siginfo info;
+    pid_t child;
+    int fd, status, result = 1;
+    struct sigaction normal = {.sa_handler = SIG_DFL};
+
+    if (sigemptyset(&events) != 0 || sigaddset(&events, SIGCHLD) != 0 ||
+        sigaddset(&events, SIGHUP) != 0 || sigaddset(&events, SIGTERM) != 0)
+        return -1;
+    blocked = events;
+    if (sigaddset(&blocked, SIGINT) != 0 || sigaddset(&blocked, SIGQUIT) != 0 ||
+        sigaddset(&blocked, SIGTSTP) != 0 || sigaddset(&blocked, SIGTTOU) != 0 ||
+        sigaddset(&blocked, SIGTTIN) != 0 ||
+        sigprocmask(SIG_BLOCK, &blocked, &previous) != 0 ||
+        /* An inherited SIG_IGN would auto-reap children without waking signalfd. */
+        sigaction(SIGCHLD, &normal, NULL) != 0 ||
+        prctl(LOGIN_SUBREAPER, 1, 0, 0, 0) != 0)
+        return -1;
+    fd = signalfd(-1, &events, SFD_CLOEXEC);
+    if (fd < 0)
+        return -1;
+    child = fork();
+    if (child < 0)
+        return -1;
+    if (child == 0) {
+        if (close(fd) != 0)
+            return -1;
+        if (tcgetpgrp(0) >= 0 && fork_tty_shell() != 0)
+            return -1;
+        return sigprocmask(SIG_SETMASK, &previous, NULL);
+    }
+    for (;;) {
+        pid_t pid = waitpid(-1, &status, WNOHANG | LOGIN_WALL);
+
+        if (pid == child) {
+            result = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+            break;
+        }
+        if (pid > 0 || (pid < 0 && errno == EINTR))
+            continue;
+        if (pid < 0 || read(fd, &info, sizeof info) != (ssize_t)sizeof info ||
+            info.ssi_signo != SIGCHLD)
+            break;
+    }
+    finish_session(fd);
+    _exit(result);
 }
 
 static int read_user_name(char *name, size_t size)
@@ -182,6 +381,10 @@ int main(int argc, char **argv)
     envp[6] = pwd_env;
     envp[7] = NULL;
 
+    if (start_session() != 0) {
+        (void)fprintf(stderr, "login: cannot supervise session: %s\n", strerror(errno));
+        return 1;
+    }
     if (auth_drop_privileges(account.pw_uid, account.pw_gid) != 0) {
         (void)fprintf(stderr, "login: cannot drop privileges: %s\n",
                       strerror(errno));

@@ -81,6 +81,9 @@ echo "login-verify: $(printf 'alice\000first secret\000' | login-verify | wc -c)
 printf 'first secret\nx\nx\n' | passwd root || echo "passwd root: status $?"
 printf 'wrong secret\nsecond secret\nsecond secret\n' | passwd || echo "passwd, wrong: status $?"
 printf 'first secret\nsecond secret\nsecond secret\n' | passwd && echo "passwd: changed"
+sleep 120 </dev/null >/dev/null 2>&1 &
+echo "$!" > /home/alice/background
+slopuser-auth-test detach >/home/alice/detached 2>/dev/null
 END
 if said=$({ echo "wrong secret"; cat /tmp/session.sl; } | login alice 2>&1); then
     fail "login accepts a wrong password: $said"
@@ -100,6 +103,15 @@ contains session "$said" "passwd root: status 1"
 contains session "$said" "passwd: authentication failure
 passwd, wrong: status 1"
 contains session "$said" "passwd: changed"
+background=$(cat /home/alice/background)
+[ -n "$background" ] || fail "missing background pid"
+[ ! -d "/proc/$background" ] || fail "background process survived logout"
+detached=$(cat /home/alice/detached)
+[ -n "$detached" ] || fail "missing detached pid"
+[ ! -d "/proc/$detached" ] || fail "detached process survived logout"
+nested=$(cat /home/alice/nested0)
+[ -n "$nested" ] || fail "missing nested pid"
+[ ! -d "/proc/$nested" ] || fail "detached process's child survived logout"
 is /etc/shadow 0600 0 0
 is /etc/.slopuser.attempts 0600 0 0
 contains "root's entry" "$(cat /etc/shadow)" "root:!:20000:"

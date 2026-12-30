@@ -1113,6 +1113,101 @@ static void test_valid_name(void)
 
 int main(int argc, char **argv)
 {
+    if (argc == 2 && strcmp(argv[1], "foreground") == 0) {
+        char ch;
+        /* stdout is captured inside command substitution. */
+        if (tcgetpgrp(0) != getpgrp() || write(2, "foreground-ready\n", 17) != 17)
+            return 1;
+        if (read(0, &ch, 1) != 1 || ch != 'x' || write(2, "still-running\n", 14) != 14)
+            return 1;
+        (void)sleep(300);
+        return 0;
+    }
+    /* A separate QEMU service holds the terminal across the two logouts.
+     * The next getty must revoke even descriptors outside login's tree. */
+    if (argc == 2 && strcmp(argv[1], "watch-tty") == 0) {
+        for (int round = 1; round <= 2; round++) {
+            char path[64], byte;
+            int fd;
+            struct pollfd event;
+
+            if (snprintf(path, sizeof path, "/run/arm%d", round) < 0)
+                return 1;
+            struct stat st;
+            while (stat(path, &st) != 0)
+                (void)sleep(1);
+            fd = open("/dev/ttyS0", O_RDWR | O_NOCTTY | O_NONBLOCK);
+            if (fd < 0 || !isatty(fd))
+                return 1;
+            (void)printf("watcher %d armed pid=%d\n", round, (int)getpid());
+            if (snprintf(path, sizeof path, "/run/ready%d", round) < 0 ||
+                close(open(path, O_CREAT | O_EXCL | O_WRONLY, 0600)) != 0)
+                return 1;
+            event = (struct pollfd){ .fd = fd, .events = 0 };
+            if (poll(&event, 1, 180000) != 1 || !(event.revents & POLLHUP) ||
+                isatty(fd) || read(fd, &byte, 1) != 0 ||
+                write(fd, "X", 1) != -1 || errno != EIO || close(fd) != 0)
+                return 1;
+            (void)printf("watcher %d revoked pid=%d\n", round, (int)getpid());
+            if (snprintf(path, sizeof path, "/run/done%d", round) < 0 ||
+                close(open(path, O_CREAT | O_EXCL | O_WRONLY, 0600)) != 0)
+                return 1;
+        }
+        return 0;
+    }
+    /* Exercise an ignored signal disposition inherited across exec. */
+    if (argc == 2 && strcmp(argv[1], "ignore-child") == 0) {
+        struct sigaction ignore = {.sa_handler = SIG_IGN};
+        char *args[] = {"getty", "ttyS0", NULL};
+
+        if (sigaction(SIGCHLD, &ignore, NULL) != 0)
+            return 1;
+        execve("/bin/getty", args, environ);
+        return 1;
+    }
+    /* Report the detached PID only once the entire chain is running. */
+    if (argc == 2 && (strcmp(argv[1], "detach") == 0 || strcmp(argv[1], "chain") == 0)) {
+        int ready[2];
+        char ch;
+        pid_t child;
+
+        if (pipe(ready) != 0 || (child = fork()) < 0)
+            return 1;
+        if (child == 0) {
+            int depth = strcmp(argv[1], "chain") == 0 ? 64 : 1;
+            char text[32];
+            int fd, len;
+
+            if (setsid() < 0)
+                _exit(1);
+            for (int i = 0; i < depth; i++) {
+                pid_t nested = fork();
+
+                if (nested < 0)
+                    _exit(1);
+                if (nested > 0) {
+                    if (close(ready[1]) != 0)
+                        _exit(1);
+                    (void)sleep(120);
+                    _exit(0);
+                }
+                if (snprintf(text, sizeof text, "nested%d", i) < 0)
+                    _exit(1);
+                fd = open(text, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0600);
+                len = snprintf(text, sizeof text, "%d\n", (int)getpid());
+                if (len <= 0 || (size_t)len >= sizeof text ||
+                    fd < 0 || write(fd, text, (size_t)len) != len || close(fd) != 0)
+                    _exit(1);
+            }
+            if (write(ready[1], "x", 1) != 1)
+                _exit(1);
+            (void)sleep(120);
+            _exit(0);
+        }
+        if (close(ready[1]) != 0 || read(ready[0], &ch, 1) != 1)
+            return 1;
+        return printf("%d\n", (int)child) < 0;
+    }
     if (argc == 4 && strcmp(argv[1], "verify") == 0) {
         int result = auth_verify_password(argv[3], argv[2]);
 

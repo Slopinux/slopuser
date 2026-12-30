@@ -1,5 +1,33 @@
 # slopuser (login, getty, passwd, slopuser) decisions
 
+## slopuser-003 — End the login process tree on logout (#5)
+
+- **Date:** 2026-12-30. Changes the shell handoff in D-048.
+- `slopinit` already hangs up and reopens the controlling terminal before
+  every start of `getty` (D-188). A hangup alone leaves detached processes.
+  Keep `login` as a child subreaper and run the authenticated shell in a
+  child. Restore the default `SIGCHLD` disposition before `fork`: inherited
+  `SIG_IGN` would discard exit status and leave `signalfd` waiting.
+  The monitor waits for the shell or a termination request, kills
+  remaining children, and reaps successive generations before exiting.
+  During cleanup, poll the existing signalfd so child exits wake the next
+  scan immediately. A 100 ms timeout covers missing notifications without
+  adding a fixed delay per generation during a service restart.
+- For a controlling tty, a small waiter forks the shell and then calls
+  `setsid` before releasing it through a pipe. The shell keeps the original
+  terminal session. Its parent is in another session, so Linux treats the
+  shell group as orphaned for job control, as before supervision. This keeps
+  Ctrl+Z from stranding command substitutions, `set +m` and `exec` while
+  separately grouped foreground jobs can still stop. The waiter never
+  runs user code, requests SIGKILL on parent death and relays the shell's
+  status. The outer monitor remains the session leader and subreaper.
+- A process group misses descendants using `setsid`; a UID sweep would
+  affect other sessions and services. Only signal positive PIDs confirmed
+  as live children by `waitpid`. No other thread can reap them meanwhile.
+  Login needs `/proc` for enumeration and stays in cleanup if it is unavailable
+  while children remain. Killing the monitor itself with SIGKILL bypasses
+  cleanup; killing the user shell does not.
+
 Decisions that apply only to slopuser (login, getty, passwd, slopuser). New ones are numbered
 `slopuser-NNN`. The older `D-NNN` entries keep their numbers; their index is in
 [docs/DECISIONS.md](https://github.com/Slopinux/slopinux/blob/main/docs/DECISIONS.md) of the main repository.

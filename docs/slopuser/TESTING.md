@@ -1,5 +1,25 @@
 # slopuser tests
 
+`make run-test-logout` boots the component with the SDK's PID 1 on ttyS0.
+The first getty inherits ignored `SIGCHLD`; the second starts normally.
+An ordinary user leaves a background job and a detached session with a
+live child behind. After both `logout` and SIGKILL, require all three PIDs to be gone
+on the first check before the next prompt. A marker in `/run` survives
+service restarts so a failed check cannot pass on a later attempt.
+An independent service holds ttyS0 across each
+logout and checks hangup, EOF and EIO on its old descriptor. Log in again
+and run commands on the reopened terminal. In a third round the service
+runs `slopctl restart test` while a detached job has a chain of 64 children.
+Use the system getty's one-second stop timeout, reject forced SIGKILL of the
+monitor and check all 66 job PIDs before logging in again. Ctrl+Z must
+stop a regular foreground job with SIGTSTP, and `fg` must restore its input.
+Check that a command substitution and an ungrouped job under `set +m` keep
+reading input after Ctrl+Z. When the same program
+replaces the shell via `exec`, it must still read input after Ctrl+Z.
+Ctrl+C must then end the session with exit code 130.
+`boot-test-slopuser` also checks
+cleanup with pipes instead of a tty.
+
 Shared rules, deadlines and quality gates: [TESTING.md](https://github.com/Slopinux/slopinux/blob/main/docs/TESTING.md). Statements that cite
 STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](https://github.com/Slopinux/slopinux/blob/main/docs/STATUS-ARCHIVE.md).
 

@@ -21,6 +21,20 @@ Only verified facts, current state only: replace outdated text, do not add a log
 
 ### getty/login
 
+- `login` supervises the shell and reaps its descendants (slopuser-003).
+  2026-12-30: `boot-test-slopuser` and `run-test-logout` passed in KVM,
+  including a background job, a detached process and its live child after
+  logout with inherited `SIGCHLD` ignore and after shell SIGKILL.
+  The watcher service survives both logouts and verifies revoked
+  descriptors. A `slopctl` restart with 64 nested children also passed within
+  the one-second stop timeout. Child exits wake cleanup through signalfd;
+  otherwise it waits up to 100 ms between `/proc` scans. It reports enumeration and
+  unexpected `waitpid` failures once per failure streak.
+  KVM: Ctrl+Z stopped a regular foreground job and `fg` restored input.
+  A command substitution, a job under `set +m` and a program replacing
+  the shell via `exec` continued to read input after Ctrl+Z. Ctrl+C
+  ended the `exec` session with exit code 130.
+
 - **State:** SYSTEM-TESTED (RAM initramfs and ext4 root)
 - **Implemented:** `getty` prompt on `ttyS0` and, in the VGA image, on `tty1` (D-124), complete terminal baseline reset before every prompt (`reset_terminal`, `TCOON` and IXON-off `TCSANOW` under N_TTY before `TCSAFLUSH`, D-195), `login` strict PBKDF2 verification with constant-time compare, unknown/locked/malformed failures with dummy work and a two-second delay, expired/inactive refusal after a correct password via the shared rule (D-170), root-only `login` journal records, fresh `HOME`/`SHELL`/`USER`/`LOGNAME`/`PATH`/`TERM`/`PWD` (`PATH` = `~/.local/bin`, the system SPAM profile's bin, `/bin`; D-093), `setgroups`/`setgid`/`setuid`, home chdir, controlling-terminal shell exec, getty restart after logout (D-048); the ext4 root image boots the same getty/login and requires credentials before any shell
 - **Missing:** successful-session journal records, the rest of the password-aging policy (#116), independent review
