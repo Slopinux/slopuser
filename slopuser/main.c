@@ -347,6 +347,22 @@ static int command_groupdel(const char *root, int argc, char **argv)
     return 0;
 }
 
+/* 1 if this command takes a name and got one that no account or group can have. */
+static int name_refused(int argc, char **argv)
+{
+    static const char *const commands[] = { "add", "del", "passwd", "lock", "unlock", "groupadd", "groupdel" };
+    size_t i;
+
+    for (i = 0; i < sizeof commands / sizeof commands[0]; i++)
+        if (strcmp(argv[0], commands[i]) == 0)
+            break;
+    if (i == sizeof commands / sizeof commands[0] || argc < 2 || auth_valid_name(argv[1]))
+        return 0;
+    fprintf(stderr, "%s: invalid %s name: " AUTH_NAME_RULE "\n", program,
+            strncmp(argv[0], "group", 5) == 0 ? "group" : "user");
+    return 1;
+}
+
 int main(int argc, char **argv)
 {
     const char *root = "/etc";
@@ -390,6 +406,8 @@ int main(int argc, char **argv)
         return 2;
     }
     command = argv[index];
+    if (name_refused(argc - index, argv + index))
+        return 2;
     if (strcmp(command, "check") == 0)
         return command_check(root, argc - index);
     if (strcmp(command, "passwd") == 0)

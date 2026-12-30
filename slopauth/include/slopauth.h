@@ -29,6 +29,9 @@
 /* 1 for a valid name of an account or group: 1 to AUTH_NAME_MAX letters, digits, '.', '_' or
  * '-', and neither '.' nor '-' first. 0 for anything else, also NULL. */
 int auth_valid_name(const char *name);
+/* The same rule for people. */
+#define AUTH_NAME_RULE "use up to 256 letters, digits, '.', '_' and '-', but no '.' or '-' at the start"
+_Static_assert(AUTH_NAME_MAX == 256, "AUTH_NAME_RULE names the length");
 
 /* 1 when the password matches, 0 when it does not, -1 for a malformed hash. */
 int auth_verify_password(const char *password, const char *hash);

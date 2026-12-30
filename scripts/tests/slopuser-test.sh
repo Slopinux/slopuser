@@ -481,6 +481,18 @@ says 0 'added group staff (gid 1003)' groupadd staff
 says 0 'deleted group staff' groupdel staff
 says 0 'added group staff (gid 1004)' groupadd staff
 says 0 'are valid' check
+# A name that nobody can have: the message has the rule, and nothing changes.
+cp "$IDS/passwd" "$SCRATCH/passwd.before" || exit 1
+for name in 'a b' '-a' '.a' 'zażółć' 'a:b' '' "$(printf '%257s' '' | tr ' ' a)"; do
+    for command in add del lock unlock passwd; do
+        says 2 "invalid user name: use up to 256 letters, digits, '.', '_' and '-', but no '.' or '-' at the start" \
+            "$command" "$name"
+    done
+    says 2 "invalid group name: use up to 256 letters" groupadd "$name"
+    says 2 "invalid group name: use up to 256 letters" groupdel "$name"
+done
+cmp -s "$IDS/passwd" "$SCRATCH/passwd.before" || fail "a refused name changed the database"
+says 1 'cannot lock Mixed.Case_1-2: ' lock Mixed.Case_1-2 # allowed, but there is no such user
 # Nor is a deleted user's home directory (#595). The test build cannot chown, so the test says whose it is.
 HOMES=$SCRATCH/homes
 cp -a "$IDS" "$HOMES" || exit 1
