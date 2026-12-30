@@ -739,3 +739,26 @@ D-161 scopes the last database diagnostic to the calling thread.
   mistake, the new user gets the directory of that ID if it has their name.
   If an `add` was killed after it gave the directory to its user, and another user got that ID since, root has to
   remove the empty directory.
+
+## slopuser-004 — An ordinary user has at most 256 processes
+
+- **Date:** 2026-12-30 · **Status:** proposed for review.
+- **Problem:** only the kernel limited the processes of a user, to a number that grows with the memory: 5857 with
+  1.5 GiB. A user who starts processes without end made the computer almost unusable: `root` waited 20 to 60 s
+  for each answer (slopuser#6).
+- **Choice:** `login` sets `RLIMIT_NPROC` to 256, soft and hard, in the process that becomes the user's shell, just
+  before it takes the user's ID. The kernel counts all processes and threads of the user in all their sessions
+  together. A lower limit of the kernel stays. `root`, services and the processes of `login` that watch the session
+  (slopuser-003) are root's: they do not count and have no new limit.
+- **Why 256:** a shell, a pipeline or the build of a package needs a few dozen processes, so two sessions with many
+  shells fit. The kernel's own limit with 192 MiB of memory is about 570, and 256 processes leave free memory
+  there.
+- **Not changed:** a user who has used up the limit cannot start anything, not even log in on the other terminal, until
+  a process ends. The end of the session ends all of it (slopuser-003), and `root` can log in at any time.
+- **Limits:** measured with 256 processes that all try to start more, one processor and 192 MiB: `root` on the other
+  terminal waited 10 to 14 s for `ls`, because each process gets the same share of the processor. With a control
+  group for each session, which has its own share, it was about 0.2 s. That would be a decision of its own.
+  The kernel also takes memory for each start before it looks at the limit. With only 192 MiB and four
+  processors such processes can use up the memory, and the kernel then ends programs that it chooses, also
+  those of `root`. This did not happen with 1.5 GiB (8 of 8 tries).
+  A login through `slopgfx` does not get this limit from `login`.

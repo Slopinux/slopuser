@@ -249,6 +249,7 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](https://g
     empty one, an unknown, a locked and a deleted user;
   - `login`, with a pipe in the place of a terminal, refuses a wrong password and starts the user's shell with
     the user's IDs after the right one;
+  - that session has the limit of 256 processes, and root's session does not (slopuser-004);
   - in that session `/etc/shadow` cannot be read, `slopuser` and `login-verify` refuse the user, and `passwd`,
     which the script made set-user-ID root as an image has it, refuses another account and a wrong old
     password and changes the user's own;

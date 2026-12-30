@@ -75,6 +75,9 @@ cat >/tmp/session.sl <<'END'
 id
 pwd
 echo "HOME=$HOME USER=$USER"
+while read -r word processes soft hard unit; do
+    [ "$processes" != processes ] || echo "processes: $soft $hard"
+done </proc/self/limits
 cat /etc/shadow || echo "shadow: refused"
 slopuser lock root || echo "slopuser: status $?"
 echo "login-verify: $(printf 'alice\000first secret\000' | login-verify | wc -c) bytes"
@@ -93,6 +96,8 @@ said=$({ echo "first secret"; cat /tmp/session.sl; } | login alice 2>&1) || fail
 contains session "$said" "uid=1000(alice) gid=1000(alice)"
 contains session "$said" "/home/alice
 HOME=/home/alice USER=alice"
+contains session "$said" "processes: 256 256
+"
 contains session "$said" "shadow: refused"
 contains session "$said" "slopuser: must be run as root
 slopuser: status 1"
@@ -216,6 +221,15 @@ slopuser groupdel gina
 mv /home/gina /home/gina.old
 contains "slopuser add" "$(slopuser add gina)" "added gina (uid 1006, gid 1007)"
 is /home/gina 0700 1006 1007
+
+# The limit is for ordinary users only: root keeps that of the kernel (slopuser-004).
+printf 'long enough\nlong enough\n' | slopuser passwd root
+said=$({ echo "long enough"; echo "grep -F 'Max processes' /proc/self/limits"; } | login root 2>&1)
+[ "$said" != "" ] || fail "root's session says nothing"
+contains "root's session" "$said" "$(grep -F 'Max processes' /proc/self/limits)"
+case "$said" in
+    *" 256 "*) fail "root has the limit of the users: $said" ;;
+esac
 
 # A record of used IDs that others could write is not believed, and the message says when it may go.
 slopuser groupadd staff

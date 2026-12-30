@@ -19,6 +19,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/prctl.h>
+#include <sys/resource.h>
 #include <sys/signalfd.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -29,6 +30,8 @@
 #include "slopcrypto.h"
 
 #define DEFAULT_SHELL "/bin/slopsh"
+/* The most processes and threads of an ordinary user, in all their sessions together (slopuser-004). */
+#define USER_PROCESSES 256
 
 static const char *program = "login";
 
@@ -278,6 +281,20 @@ static int valid_term(const char *term)
     return 1;
 }
 
+/* Neither the user nor their programs can raise it again. A lower limit from slopinit stays. */
+static int limit_processes(void)
+{
+    struct rlimit limit;
+
+    if (getrlimit(RLIMIT_NPROC, &limit) != 0)
+        return -1;
+    if (limit.rlim_max > USER_PROCESSES)
+        limit.rlim_max = USER_PROCESSES;
+    if (limit.rlim_cur > limit.rlim_max)
+        limit.rlim_cur = limit.rlim_max;
+    return setrlimit(RLIMIT_NPROC, &limit);
+}
+
 int main(int argc, char **argv)
 {
     const char *user = NULL;
@@ -383,6 +400,10 @@ int main(int argc, char **argv)
 
     if (start_session() != 0) {
         (void)fprintf(stderr, "login: cannot supervise session: %s\n", strerror(errno));
+        return 1;
+    }
+    if (account.pw_uid != 0 && limit_processes() != 0) {
+        (void)fprintf(stderr, "login: cannot limit the processes: %s\n", strerror(errno));
         return 1;
     }
     if (auth_drop_privileges(account.pw_uid, account.pw_gid) != 0) {
