@@ -1,5 +1,11 @@
 # slopuser (login, getty, passwd, slopuser) decisions
 
+Decisions that apply only to slopuser (login, getty, passwd, slopuser). New ones are numbered
+`slopuser-NNN`. The older `D-NNN` entries keep their numbers; their index is in
+[docs/DECISIONS.md](https://github.com/Slopinux/slopinux/blob/main/docs/DECISIONS.md) of the main repository.
+
+---
+
 ## slopuser-003 — End the login process tree on logout (#5)
 
 - **Date:** 2026-12-30. Changes the shell handoff in D-048.
@@ -27,12 +33,10 @@
   Login needs `/proc` for enumeration and stays in cleanup if it is unavailable
   while children remain. Killing the monitor itself with SIGKILL bypasses
   cleanup; killing the user shell does not.
-
-Decisions that apply only to slopuser (login, getty, passwd, slopuser). New ones are numbered
-`slopuser-NNN`. The older `D-NNN` entries keep their numbers; their index is in
-[docs/DECISIONS.md](https://github.com/Slopinux/slopinux/blob/main/docs/DECISIONS.md) of the main repository.
-
----
+- The remaining programs get SIGKILL at once, without a warning. This is also so
+  when the terminal's service is stopped or restarted (for example `slopctl restart
+  getty-serial`): a foreground program that got SIGHUP before cannot save any more.
+  The terminal must not wait for a program that ignores a warning.
 
 ## D-047 — Identity database parser limits and lifetime
 
