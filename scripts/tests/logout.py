@@ -66,6 +66,27 @@ def exercise(vm):
     expect(b"\nforeground-ready\r\n")
     vm.stdin.write(b"\x1a")
     vm.stdin.flush()
+    expect(b"Stopped (SIGTSTP)", 15)
+    expect(b"slopsh$ ", 15)
+    send(b"fg")
+    send(b"x")
+    expect(b"still-running\r\n", 15)
+    vm.stdin.write(b"\x03")
+    vm.stdin.flush()
+    expect(b"slopsh$ ", 15)
+    print("logout: PASS after Ctrl+Z, fg and Ctrl+C in a regular job")
+    # These children share the shell's process group. There is no separate
+    # job for fg to resume while the shell waits for the child.
+    for cmd in (b'echo "$(slopuser-auth-test foreground)"', b"set +m; slopuser-auth-test foreground"):
+        send(cmd)
+        expect(b"\nforeground-ready\r\n", 15)
+        send(b"\x1ax")
+        expect(b"still-running\r\n", 15)
+        vm.stdin.write(b"\x03")
+        vm.stdin.flush()
+        expect(b"slopsh$ ", 15)
+        print(f"logout: PASS after Ctrl+Z during {cmd.decode()}")
+    send(b"set -m")
     expect(b"slopsh$ ", 15)
     # With exec there is no shell to resume a stopped foreground program.
     send(b"exec slopuser-auth-test foreground")

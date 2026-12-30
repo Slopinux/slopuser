@@ -12,7 +12,9 @@ and run commands on the reopened terminal. In a third round the service
 runs `slopctl restart test` while a detached job has a chain of 64 children.
 Use the system getty's one-second stop timeout, reject forced SIGKILL of the
 monitor and check all 66 job PIDs before logging in again. Ctrl+Z must
-return a regular foreground job to shell control. When the same program
+stop a regular foreground job with SIGTSTP, and `fg` must restore its input.
+Check that a command substitution and an ungrouped job under `set +m` keep
+reading input after Ctrl+Z. When the same program
 replaces the shell via `exec`, it must still read input after Ctrl+Z.
 Ctrl+C must then end the session with exit code 130.
 `boot-test-slopuser` also checks

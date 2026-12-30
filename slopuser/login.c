@@ -149,12 +149,50 @@ static void finish_session(int fd)
     }
 }
 
+/* Keep the interactive shell's process group orphaned in the job-control
+ * sense, as when login exec'd the shell directly. The shell inherits the
+ * original tty session; only its waiting parent leaves that session. Thus
+ * Ctrl+Z cannot strand a command substitution or a job under set +m.
+ * The outer subreaper still adopts all descendants when this waiter exits. */
+static int fork_tty_shell(void)
+{
+    int gate[2], status;
+    pid_t shell, done;
+    char started;
+
+    if (prctl(PR_SET_PDEATHSIG, SIGKILL, 0, 0, 0) != 0 || pipe(gate) != 0)
+        return -1;
+    shell = fork();
+    if (shell < 0) {
+        int error = errno;
+        (void)close(gate[0]);
+        (void)close(gate[1]);
+        errno = error;
+        return -1;
+    }
+    if (shell == 0) {
+        if (close(gate[1]) != 0 || read(gate[0], &started, 1) != 1 ||
+            close(gate[0]) != 0)
+            _exit(1);
+        return 0;
+    }
+    if (close(gate[0]) != 0 || setsid() < 0 || write(gate[1], "x", 1) != 1 ||
+        close(gate[1]) != 0)
+        _exit(1);
+    do {
+        done = waitpid(shell, &status, 0);
+    } while (done < 0 && errno == EINTR);
+    if (done != shell)
+        _exit(1);
+    _exit(WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status));
+}
+
 /* Only the child returns. The root monitor never executes a user command. */
 static int start_session(void)
 {
     sigset_t events, blocked, previous;
     struct signalfd_siginfo info;
-    pid_t shell;
+    pid_t child;
     int fd, status, result = 1;
     struct sigaction normal = {.sa_handler = SIG_DFL};
 
@@ -173,27 +211,20 @@ static int start_session(void)
     fd = signalfd(-1, &events, SFD_CLOEXEC);
     if (fd < 0)
         return -1;
-    shell = fork();
-    if (shell < 0)
+    child = fork();
+    if (child < 0)
         return -1;
-    if (shell == 0) {
+    if (child == 0) {
         if (close(fd) != 0)
+            return -1;
+        if (tcgetpgrp(0) >= 0 && fork_tty_shell() != 0)
             return -1;
         return sigprocmask(SIG_SETMASK, &previous, NULL);
     }
     for (;;) {
-        pid_t pid = waitpid(-1, &status, WNOHANG | WUNTRACED | LOGIN_WALL);
+        pid_t pid = waitpid(-1, &status, WNOHANG | LOGIN_WALL);
 
-        if (pid == shell) {
-            if (WIFSTOPPED(status)) {
-                /* The monitor makes the shell's process group non-orphaned.
-                 * After exec there is no shell to run fg. Resume only this
-                 * foreground group on Ctrl+Z, never the shell's own jobs. */
-                if (WSTOPSIG(status) == SIGTSTP && tcgetpgrp(0) == shell &&
-                    kill(-shell, SIGCONT) != 0 && errno != ESRCH)
-                    break;
-                continue;
-            }
+        if (pid == child) {
             result = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
             break;
         }

@@ -13,11 +13,14 @@
   During cleanup, poll the existing signalfd so child exits wake the next
   scan immediately. A 100 ms timeout covers missing notifications without
   adding a fixed delay per generation during a service restart.
-- The monitor makes the shell's process group non-orphaned. A program
-  replacing the shell via `exec` can now stop on Ctrl+Z without any shell
-  left to run `fg`. Observe stops with `WUNTRACED` and continue that
-  group only for SIGTSTP of the shell PID while its group owns the terminal.
-  Regular foreground jobs remain under the shell's job control.
+- For a controlling tty, a small waiter forks the shell and then calls
+  `setsid` before releasing it through a pipe. The shell keeps the original
+  terminal session. Its parent is in another session, so Linux treats the
+  shell group as orphaned for job control, as before supervision. This keeps
+  Ctrl+Z from stranding command substitutions, `set +m` and `exec` while
+  separately grouped foreground jobs can still stop. The waiter never
+  runs user code, requests SIGKILL on parent death and relays the shell's
+  status. The outer monitor remains the session leader and subreaper.
 - A process group misses descendants using `setsid`; a UID sweep would
   affect other sessions and services. Only signal positive PIDs confirmed
   as live children by `waitpid`. No other thread can reap them meanwhile.

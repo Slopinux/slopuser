@@ -1115,9 +1115,10 @@ int main(int argc, char **argv)
 {
     if (argc == 2 && strcmp(argv[1], "foreground") == 0) {
         char ch;
-        if (tcgetpgrp(0) != getpgrp() || write(1, "foreground-ready\n", 17) != 17)
+        /* stdout is captured inside command substitution. */
+        if (tcgetpgrp(0) != getpgrp() || write(2, "foreground-ready\n", 17) != 17)
             return 1;
-        if (read(0, &ch, 1) != 1 || ch != 'x' || write(1, "still-running\n", 14) != 14)
+        if (read(0, &ch, 1) != 1 || ch != 'x' || write(2, "still-running\n", 14) != 14)
             return 1;
         (void)sleep(300);
         return 0;
