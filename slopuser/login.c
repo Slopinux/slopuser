@@ -9,6 +9,7 @@
  */
 
 #include <dirent.h>
+#include <poll.h>
 #include <errno.h>
 #include <stdint.h>
 #include <signal.h>
@@ -93,7 +94,30 @@ static int stop_children(void)
     return error == 0 ? 0 : -1;
 }
 
-static void finish_session(void)
+/* A child exit can expose the next generation immediately. Keep a timeout
+ * for children that send no SIGCHLD or remain in uninterruptible sleep. */
+static int wait_for_cleanup(int fd)
+{
+    struct pollfd event = {.fd = fd, .events = POLLIN};
+    struct signalfd_siginfo info;
+    int ready = poll(&event, 1, 100);
+
+    if (ready == 0 || (ready < 0 && errno == EINTR))
+        return 0;
+    if (ready < 0)
+        return -1;
+    if (event.revents & POLLIN) {
+        ssize_t n = read(fd, &info, sizeof info);
+        if (n == (ssize_t)sizeof info || (n < 0 && errno == EINTR))
+            return 0;
+        if (n < 0)
+            return -1;
+    }
+    errno = EIO;
+    return -1;
+}
+
+static void finish_session(int fd)
 {
     int reported = 0;
 
@@ -106,19 +130,20 @@ static void finish_session(void)
             return;
         /* Killing a parent can expose another generation. Never hand a
          * terminal back while a child remains, even if /proc is busy. */
-        if (pid < 0 || stop_children() != 0) {
+        const char *failure = NULL;
+        if (pid < 0)
+            failure = "waitpid";
+        else if (stop_children() != 0)
+            failure = "/proc child scan";
+        else if (wait_for_cleanup(fd) != 0)
+            failure = "signalfd";
+        if (failure != NULL) {
             if (!reported)
                 (void)fprintf(stderr, "login: session cleanup (%s): %s; retrying\n",
-                              pid < 0 ? "waitpid" : "/proc child scan", strerror(errno));
+                              failure, strerror(errno));
             reported = 1;
             sleep_retry();
         } else {
-            /* A successful SIGKILL does not imply immediate exit. Bound
-             * repeated /proc scans even for uninterruptible children. */
-            struct timespec delay = { 0, 100000000L };
-
-            while (nanosleep(&delay, &delay) < 0 && errno == EINTR)
-                ;
             reported = 0;
         }
     }
@@ -169,7 +194,7 @@ static int start_session(void)
             info.ssi_signo != SIGCHLD)
             break;
     }
-    finish_session();
+    finish_session(fd);
     _exit(result);
 }
 

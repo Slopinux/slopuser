@@ -26,7 +26,9 @@ Only verified facts, current state only: replace outdated text, do not add a log
   including a background job, a detached process and its live child after
   logout with inherited `SIGCHLD` ignore and after shell SIGKILL.
   The watcher service survives both logouts and verifies revoked
-  descriptors. Cleanup rate-limits `/proc` scans and reports enumeration and
+  descriptors. A `slopctl` restart with 64 nested children also passed within
+  the one-second stop timeout. Child exits wake cleanup through signalfd;
+  otherwise it waits up to 100 ms between `/proc` scans. It reports enumeration and
   unexpected `waitpid` failures once per failure streak.
 
 - **State:** SYSTEM-TESTED (RAM initramfs and ext4 root)

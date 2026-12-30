@@ -109,7 +109,7 @@ background=$(cat /home/alice/background)
 detached=$(cat /home/alice/detached)
 [ -n "$detached" ] || fail "missing detached pid"
 [ ! -d "/proc/$detached" ] || fail "detached process survived logout"
-nested=$(cat /home/alice/nested)
+nested=$(cat /home/alice/nested0)
 [ -n "$nested" ] || fail "missing nested pid"
 [ ! -d "/proc/$nested" ] || fail "detached process's child survived logout"
 is /etc/shadow 0600 0 0

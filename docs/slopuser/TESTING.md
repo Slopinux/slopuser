@@ -8,7 +8,11 @@ on the first check before the next prompt. A marker in `/run` survives
 service restarts so a failed check cannot pass on a later attempt.
 An independent service holds ttyS0 across each
 logout and checks hangup, EOF and EIO on its old descriptor. Log in again
-and run commands on the reopened terminal. `boot-test-slopuser` also checks
+and run commands on the reopened terminal. In a third round the service
+runs `slopctl restart test` while a detached job has a chain of 64 children.
+Use the system getty's one-second stop timeout, reject forced SIGKILL of the
+monitor and check all 66 job PIDs before logging in again.
+`boot-test-slopuser` also checks
 cleanup with pipes instead of a tty.
 
 Shared rules, deadlines and quality gates: [TESTING.md](https://github.com/Slopinux/slopinux/blob/main/docs/TESTING.md). Statements that cite

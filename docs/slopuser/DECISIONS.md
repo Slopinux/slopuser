@@ -10,6 +10,9 @@
   `SIG_IGN` would discard exit status and leave `signalfd` waiting.
   The monitor waits for the shell or a termination request, kills
   remaining children, and reaps successive generations before exiting.
+  During cleanup, poll the existing signalfd so child exits wake the next
+  scan immediately. A 100 ms timeout covers missing notifications without
+  adding a fixed delay per generation during a service restart.
 - A process group misses descendants using `setsid`; a UID sweep would
   affect other sessions and services. Only signal positive PIDs confirmed
   as live children by `waitpid`. No other thread can reap them meanwhile.

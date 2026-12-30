@@ -1155,8 +1155,8 @@ int main(int argc, char **argv)
         execve("/bin/getty", args, environ);
         return 1;
     }
-    /* Report the detached PID only once its child is running. */
-    if (argc == 2 && strcmp(argv[1], "detach") == 0) {
+    /* Report the detached PID only once the entire chain is running. */
+    if (argc == 2 && (strcmp(argv[1], "detach") == 0 || strcmp(argv[1], "chain") == 0)) {
         int ready[2];
         char ch;
         pid_t child;
@@ -1164,25 +1164,32 @@ int main(int argc, char **argv)
         if (pipe(ready) != 0 || (child = fork()) < 0)
             return 1;
         if (child == 0) {
-            pid_t nested;
+            int depth = strcmp(argv[1], "chain") == 0 ? 64 : 1;
             char text[32];
             int fd, len;
 
-            if (setsid() < 0 || (nested = fork()) < 0)
+            if (setsid() < 0)
                 _exit(1);
-            if (nested == 0) {
-                if (close(ready[1]) != 0)
+            for (int i = 0; i < depth; i++) {
+                pid_t nested = fork();
+
+                if (nested < 0)
                     _exit(1);
-                (void)sleep(120);
-                _exit(0);
+                if (nested > 0) {
+                    if (close(ready[1]) != 0)
+                        _exit(1);
+                    (void)sleep(120);
+                    _exit(0);
+                }
+                if (snprintf(text, sizeof text, "nested%d", i) < 0)
+                    _exit(1);
+                fd = open(text, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0600);
+                len = snprintf(text, sizeof text, "%d\n", (int)getpid());
+                if (len <= 0 || (size_t)len >= sizeof text ||
+                    fd < 0 || write(fd, text, (size_t)len) != len || close(fd) != 0)
+                    _exit(1);
             }
-            /* Keep this parent alive until logout, so login must adopt
-             * another generation after terminating the detached job. */
-            fd = open("nested", O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0600);
-            len = snprintf(text, sizeof text, "%d\n", (int)nested);
-            if (fd < 0 || len <= 0 || (size_t)len >= sizeof text ||
-                write(fd, text, (size_t)len) != len || close(fd) != 0 ||
-                write(ready[1], "x", 1) != 1)
+            if (write(ready[1], "x", 1) != 1)
                 _exit(1);
             (void)sleep(120);
             _exit(0);

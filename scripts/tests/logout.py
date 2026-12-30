@@ -1,4 +1,4 @@
-"""Boot the SDK's PID 1 with a real serial getty; check two successive logouts."""
+"""Exercise logout, shell death and a PID 1 restart of the serial getty."""
 import os
 from pathlib import Path
 import select
@@ -23,7 +23,7 @@ def exercise(vm):
             if not data:
                 raise RuntimeError(f"VM exited: {pending[-2000:]!r}")
             pending += data
-            if b"logout-test: FAIL" in pending:
+            if b"logout-test: FAIL" in pending or b"test did not stop, sending SIGKILL" in pending:
                 raise RuntimeError(f"first cleanup check failed: {pending[-2000:]!r}")
         pending = pending.split(marker, 1)[1]
 
@@ -49,11 +49,18 @@ def exercise(vm):
         send(end)
         expect(f"session {number} cleared".encode())
         login()
-        for path in (b"detached", b"nested", b"background"):
+        for path in (b"detached", b"nested0", b"background"):
             send(b"p=$(cat " + path + b'); [ -n "$p" ] && [ ! -d "/proc/$p" ] && echo gone:$p')
             expect(b"\ngone:")
             expect(b"slopsh$ ")
         print(f"logout: PASS after {end.decode()}")
+    send(b"sleep 300 &")
+    expect(b"slopsh$ ")
+    send(b"echo $! >background; slopuser-auth-test chain >detached && touch restart")
+    expect(b"slopinit: stopping test (pid ")
+    expect(b"session 3 cleared")
+    login()
+    print("logout: PASS after service restart with 64 nested children")
 
 
 def main():
@@ -71,6 +78,7 @@ arg = /setup
 type = simple
 restart = always
 restart_delay = 0
+stop_timeout = 1
 after = logger
 console = interactive
 tty = ttyS0
@@ -91,14 +99,22 @@ if [ ! -f /etc/shadow ]; then
 else
     round=1
     if [ -f /run/arm2 ]; then round=2; fi
-    for job in detached nested background; do
-        pid=$(cat /home/alice/$job)
+    if [ -f /run/restarting ]; then round=3; fi
+    count=0
+    for job in /home/alice/detached /home/alice/nested* /home/alice/background; do
+        pid=$(cat "$job")
         if [ -z "$pid" ] || [ -d "/proc/$pid" ]; then
-            echo "logout-test: FAIL: $job pid=$pid at first check"
+            echo "logout-test: FAIL: pid=$pid at first check"
             exit 1
         fi
+        count=$((count + 1))
     done
-    until [ -f /run/done$round ]; do sleep 1; done
+    if [ "$round" = 3 ]; then
+        [ "$count" = 66 ] || exit 1
+    else
+        [ "$count" = 3 ] || exit 1
+        until [ -f /run/done$round ]; do sleep 1; done
+    fi
     echo "session $round cleared"
     round=$((round + 1))
 fi
@@ -112,7 +128,13 @@ exec /bin/getty ttyS0
 """)
         # The SDK result service normally powers off when the test service exits.
         (units / "result.conf").write_text(
-            "exec = /bin/slopuser-auth-test\narg = watch-tty\ntype = simple\nrestart = no\n")
+            "exec = /bin/slopsh\narg = /watch\ntype = simple\nrestart = no\n")
+        (tree / "watch").write_text("""set -eu
+slopuser-auth-test watch-tty
+until [ -f /home/alice/restart ]; do sleep 1; done
+touch /run/restarting
+exec /bin/slopctl restart test
+""")
         overlay = Path(temp, "serial.cpio")
         subprocess.run([sys.executable, "sdk/mkcpio.py", tree, overlay], check=True)
         image = Path(temp, "serial.img")
