@@ -5,6 +5,12 @@
 [STATUS.md](STATUS.md). What they share is the library [slopauth](../slopauth/STATUS.md). This
 file describes what other packages rely on.
 
+## The limit for processes
+
+An ordinary user can have 256 processes and threads at the same time, in all their login sessions together. Above
+that, starting a program fails with `Resource temporarily unavailable`. The user cannot raise it.
+`root` and services do not have this limit (slopuser-004).
+
 ## login-verify
 
 `/bin/login-verify` checks one password for a graphical login (D-239 in

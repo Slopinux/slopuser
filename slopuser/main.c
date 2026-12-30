@@ -29,9 +29,9 @@ static int attempts_allow_owner(void)
 #endif
 }
 
-static void usage(void)
+static void print_usage(FILE *stream)
 {
-    fprintf(stderr,
+    fprintf(stream,
             "usage: slopuser add NAME [UID GID]\n"
             "       slopuser del NAME\n"
             "       slopuser passwd NAME\n"
@@ -43,6 +43,11 @@ static void usage(void)
             "       slopuser repair\n"
             "exit status: 0 done, 1 failed, 2 usage error; 143 (SIGTERM) when a SIGTERM\n"
             "arrived during a locked edit: the edit was completed before slopuser ended\n");
+}
+
+static void usage(void)
+{
+    print_usage(stderr);
 }
 
 static void print_problem(void *context, const char *path, unsigned long line,
@@ -350,6 +355,10 @@ int main(int argc, char **argv)
     int index = 1;
     int result;
 
+    if (argc == 2 && strcmp(argv[1], "--help") == 0) {
+        print_usage(stdout);
+        return fflush(stdout) == 0 ? 0 : 1;
+    }
 #ifdef SLOPUSER_TEST
     /* The scratch databases belong to the test user (D-076). */
     if (slop_userdb_require_trusted(geteuid()) != 0) {

@@ -1216,6 +1216,17 @@ else
     echo "slopuser-test: SKIP production non-root check (running as root)" >>"$log"
 fi
 
+# --help is for everybody. It reads and changes nothing, so this runs as root too.
+for program in "$PROD" "$BIN"; do
+    help=$("$program" --help 2>"$WRITE_OUT")
+    status=$?
+    case "$status:$help" in
+        "0:usage: slopuser add NAME "*) ;;
+        *) fail "$program --help: status $status, output '$help'" ;;
+    esac
+    [ ! -s "$WRITE_OUT" ] || fail "$program --help writes to standard error: $(cat "$WRITE_OUT")"
+done
+
 if [ "$failures" -eq 0 ]; then
     result=PASS
 else
