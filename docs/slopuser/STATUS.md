@@ -23,8 +23,9 @@ Only verified facts, current state only: replace outdated text, do not add a log
 
 - `login` supervises the shell and reaps its descendants (slopuser-003).
   2026-12-30: `boot-test-slopuser` and `run-test-logout` passed in KVM,
-  including a background job and a detached process after logout and shell
-  SIGKILL. The watcher service survives both logouts and verifies revoked
+  including a background job, a detached process and its live child after
+  logout with inherited `SIGCHLD` ignore and after shell SIGKILL.
+  The watcher service survives both logouts and verifies revoked
   descriptors. Cleanup rate-limits `/proc` scans and reports enumeration and
   unexpected `waitpid` failures once per failure streak.
 

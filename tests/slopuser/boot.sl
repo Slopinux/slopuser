@@ -109,6 +109,9 @@ background=$(cat /home/alice/background)
 detached=$(cat /home/alice/detached)
 [ -n "$detached" ] || fail "missing detached pid"
 [ ! -d "/proc/$detached" ] || fail "detached process survived logout"
+nested=$(cat /home/alice/nested)
+[ -n "$nested" ] || fail "missing nested pid"
+[ ! -d "/proc/$nested" ] || fail "detached process's child survived logout"
 is /etc/shadow 0600 0 0
 is /etc/.slopuser.attempts 0600 0 0
 contains "root's entry" "$(cat /etc/shadow)" "root:!:20000:"

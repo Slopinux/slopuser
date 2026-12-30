@@ -6,7 +6,9 @@
 - `slopinit` already hangs up and reopens the controlling terminal before
   every start of `getty` (D-188). A hangup alone leaves detached processes.
   Keep `login` as a child subreaper and run the authenticated shell in a
-  child. The monitor waits for the shell or a termination request, kills
+  child. Restore the default `SIGCHLD` disposition before `fork`: inherited
+  `SIG_IGN` would discard exit status and leave `signalfd` waiting.
+  The monitor waits for the shell or a termination request, kills
   remaining children, and reaps successive generations before exiting.
 - A process group misses descendants using `setsid`; a UID sweep would
   affect other sessions and services. Only signal positive PIDs confirmed

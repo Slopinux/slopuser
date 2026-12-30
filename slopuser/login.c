@@ -131,6 +131,7 @@ static int start_session(void)
     struct signalfd_siginfo info;
     pid_t shell;
     int fd, status, result = 1;
+    struct sigaction normal = {.sa_handler = SIG_DFL};
 
     if (sigemptyset(&events) != 0 || sigaddset(&events, SIGCHLD) != 0 ||
         sigaddset(&events, SIGHUP) != 0 || sigaddset(&events, SIGTERM) != 0)
@@ -140,6 +141,8 @@ static int start_session(void)
         sigaddset(&blocked, SIGTSTP) != 0 || sigaddset(&blocked, SIGTTOU) != 0 ||
         sigaddset(&blocked, SIGTTIN) != 0 ||
         sigprocmask(SIG_BLOCK, &blocked, &previous) != 0 ||
+        /* An inherited SIG_IGN would auto-reap children without waking signalfd. */
+        sigaction(SIGCHLD, &normal, NULL) != 0 ||
         prctl(LOGIN_SUBREAPER, 1, 0, 0, 0) != 0)
         return -1;
     fd = signalfd(-1, &events, SFD_CLOEXEC);

@@ -49,7 +49,7 @@ def exercise(vm):
         send(end)
         expect(f"session {number} cleared".encode())
         login()
-        for path in (b"detached", b"background"):
+        for path in (b"detached", b"nested", b"background"):
             send(b"p=$(cat " + path + b'); [ -n "$p" ] && [ ! -d "/proc/$p" ] && echo gone:$p')
             expect(b"\ngone:")
             expect(b"slopsh$ ")
@@ -91,7 +91,7 @@ if [ ! -f /etc/shadow ]; then
 else
     round=1
     if [ -f /run/arm2 ]; then round=2; fi
-    for job in detached background; do
+    for job in detached nested background; do
         pid=$(cat /home/alice/$job)
         if [ -z "$pid" ] || [ -d "/proc/$pid" ]; then
             echo "logout-test: FAIL: $job pid=$pid at first check"
@@ -107,6 +107,7 @@ if [ "$round" -le 2 ]; then
     until [ -f /run/ready$round ]; do sleep 1; done
 fi
 rm /run/checking
+if [ "$round" = 1 ]; then exec /bin/slopuser-auth-test ignore-child; fi
 exec /bin/getty ttyS0
 """)
         # The SDK result service normally powers off when the test service exits.
