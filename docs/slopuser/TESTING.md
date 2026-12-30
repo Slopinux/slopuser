@@ -3,7 +3,9 @@
 `make run-test-logout` boots the component with the SDK's PID 1 on ttyS0.
 An ordinary user leaves a background job and a detached session behind.
 After both `logout` and SIGKILL of the shell, require both PIDs to be gone
-before the next prompt. An independent service holds ttyS0 across each
+on the first check before the next prompt. A marker in `/run` survives
+service restarts so a failed check cannot pass on a later attempt.
+An independent service holds ttyS0 across each
 logout and checks hangup, EOF and EIO on its old descriptor. Log in again
 and run commands on the reopened terminal. `boot-test-slopuser` also checks
 cleanup with pipes instead of a tty.

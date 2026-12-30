@@ -23,6 +23,8 @@ def exercise(vm):
             if not data:
                 raise RuntimeError(f"VM exited: {pending[-2000:]!r}")
             pending += data
+            if b"logout-test: FAIL" in pending:
+                raise RuntimeError(f"first cleanup check failed: {pending[-2000:]!r}")
         pending = pending.split(marker, 1)[1]
 
     def send(line):
@@ -74,6 +76,11 @@ console = interactive
 tty = ttyS0
 """)
         (tree / "setup").write_text("""set -eu
+if [ -f /run/checking ]; then
+    echo "logout-test: FAIL: previous setup did not finish"
+    exit 1
+fi
+echo checking >/run/checking
 if [ ! -f /etc/shadow ]; then
     echo 'root:!:20000:0:99999:7:::' >/etc/shadow
     chmod 600 /etc/shadow
@@ -86,7 +93,10 @@ else
     if [ -f /run/arm2 ]; then round=2; fi
     for job in detached background; do
         pid=$(cat /home/alice/$job)
-        [ -n "$pid" ] && [ ! -d "/proc/$pid" ] || exit 1
+        if [ -z "$pid" ] || [ -d "/proc/$pid" ]; then
+            echo "logout-test: FAIL: $job pid=$pid at first check"
+            exit 1
+        fi
     done
     until [ -f /run/done$round ]; do sleep 1; done
     echo "session $round cleared"
@@ -96,6 +106,7 @@ if [ "$round" -le 2 ]; then
     echo arm >/run/arm$round
     until [ -f /run/ready$round ]; do sleep 1; done
 fi
+rm /run/checking
 exec /bin/getty ttyS0
 """)
         # The SDK result service normally powers off when the test service exits.

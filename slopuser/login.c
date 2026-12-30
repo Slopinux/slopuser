@@ -77,8 +77,12 @@ static int stop_children(void)
             pid = pid * 10 + (*s++ - '0');
         if (*s != '\0' || pid <= 1)
             continue;
-        if (waitpid(pid, NULL, WNOHANG | LOGIN_WALL) == 0 &&
-            kill(pid, SIGKILL) != 0 && errno != ESRCH) {
+        pid_t child;
+        do {
+            child = waitpid(pid, NULL, WNOHANG | LOGIN_WALL);
+        } while (child < 0 && errno == EINTR);
+        if ((child < 0 && errno != ECHILD) ||
+            (child == 0 && kill(pid, SIGKILL) != 0 && errno != ESRCH)) {
             error = errno;
             break;
         }
@@ -96,16 +100,16 @@ static void finish_session(void)
     for (;;) {
         pid_t pid = waitpid(-1, NULL, WNOHANG | LOGIN_WALL);
 
-        if (pid > 0)
+        if (pid > 0 || (pid < 0 && errno == EINTR))
             continue;
         if (pid < 0 && errno == ECHILD)
             return;
         /* Killing a parent can expose another generation. Never hand a
          * terminal back while a child remains, even if /proc is busy. */
-        if (stop_children() != 0) {
+        if (pid < 0 || stop_children() != 0) {
             if (!reported)
-                (void)fprintf(stderr, "login: session cleanup via /proc: %s; retrying\n",
-                              strerror(errno));
+                (void)fprintf(stderr, "login: session cleanup (%s): %s; retrying\n",
+                              pid < 0 ? "waitpid" : "/proc child scan", strerror(errno));
             reported = 1;
             sleep_retry();
         } else {
