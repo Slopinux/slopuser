@@ -11,7 +11,10 @@ logout and checks hangup, EOF and EIO on its old descriptor. Log in again
 and run commands on the reopened terminal. In a third round the service
 runs `slopctl restart test` while a detached job has a chain of 64 children.
 Use the system getty's one-second stop timeout, reject forced SIGKILL of the
-monitor and check all 66 job PIDs before logging in again.
+monitor and check all 66 job PIDs before logging in again. Ctrl+Z must
+return a regular foreground job to shell control. When the same program
+replaces the shell via `exec`, it must still read input after Ctrl+Z.
+Ctrl+C must then end the session with exit code 130.
 `boot-test-slopuser` also checks
 cleanup with pipes instead of a tty.
 

@@ -12,9 +12,9 @@ import time
 def exercise(vm):
     pending = b""
 
-    def expect(marker):
+    def expect(marker, timeout=90):
         nonlocal pending
-        deadline = time.monotonic() + 90
+        deadline = time.monotonic() + timeout
         while marker not in pending:
             left = deadline - time.monotonic()
             if left <= 0 or not select.select([vm.stdout], [], [], left)[0]:
@@ -61,6 +61,22 @@ def exercise(vm):
     expect(b"session 3 cleared")
     login()
     print("logout: PASS after service restart with 64 nested children")
+    # A normal foreground job must still stop and return to the shell.
+    send(b"slopuser-auth-test foreground")
+    expect(b"\nforeground-ready\r\n")
+    vm.stdin.write(b"\x1a")
+    vm.stdin.flush()
+    expect(b"slopsh$ ", 15)
+    # With exec there is no shell to resume a stopped foreground program.
+    send(b"exec slopuser-auth-test foreground")
+    expect(b"\nforeground-ready\r\n")
+    send(b"\x1ax")
+    expect(b"still-running\r\n", 15)
+    vm.stdin.write(b"\x03")
+    vm.stdin.flush()
+    expect(b"slopinit: test exited (status 33280)")
+    expect(b"login (ttyS0): ")
+    print("logout: PASS after Ctrl+Z and Ctrl+C in an exec replacement")
 
 
 def main():

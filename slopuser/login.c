@@ -182,9 +182,18 @@ static int start_session(void)
         return sigprocmask(SIG_SETMASK, &previous, NULL);
     }
     for (;;) {
-        pid_t pid = waitpid(-1, &status, WNOHANG | LOGIN_WALL);
+        pid_t pid = waitpid(-1, &status, WNOHANG | WUNTRACED | LOGIN_WALL);
 
         if (pid == shell) {
+            if (WIFSTOPPED(status)) {
+                /* The monitor makes the shell's process group non-orphaned.
+                 * After exec there is no shell to run fg. Resume only this
+                 * foreground group on Ctrl+Z, never the shell's own jobs. */
+                if (WSTOPSIG(status) == SIGTSTP && tcgetpgrp(0) == shell &&
+                    kill(-shell, SIGCONT) != 0 && errno != ESRCH)
+                    break;
+                continue;
+            }
             result = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
             break;
         }
