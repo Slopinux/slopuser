@@ -58,27 +58,41 @@ static int stop_children(void)
 {
     DIR *dir = opendir("/proc");
     struct dirent *entry;
-    int stopped = 0;
+    int error = 0;
 
     if (dir == NULL)
         return -1;
-    while ((entry = readdir(dir)) != NULL) {
-        const char *s = entry->d_name;
+    for (;;) {
+        const char *s;
         int pid = 0;
 
+        errno = 0;
+        entry = readdir(dir);
+        if (entry == NULL) {
+            error = errno;
+            break;
+        }
+        s = entry->d_name;
         while (*s >= '0' && *s <= '9' && pid <= (INT32_MAX - 9) / 10)
             pid = pid * 10 + (*s++ - '0');
         if (*s != '\0' || pid <= 1)
             continue;
         if (waitpid(pid, NULL, WNOHANG | LOGIN_WALL) == 0 &&
-            (kill(pid, SIGKILL) == 0 || errno == ESRCH))
-            stopped = 1;
+            kill(pid, SIGKILL) != 0 && errno != ESRCH) {
+            error = errno;
+            break;
+        }
     }
-    return closedir(dir) == 0 ? stopped : -1;
+    if (closedir(dir) != 0 && error == 0)
+        return -1;
+    errno = error;
+    return error == 0 ? 0 : -1;
 }
 
 static void finish_session(void)
 {
+    int reported = 0;
+
     for (;;) {
         pid_t pid = waitpid(-1, NULL, WNOHANG | LOGIN_WALL);
 
@@ -88,8 +102,21 @@ static void finish_session(void)
             return;
         /* Killing a parent can expose another generation. Never hand a
          * terminal back while a child remains, even if /proc is busy. */
-        if (stop_children() <= 0)
+        if (stop_children() != 0) {
+            if (!reported)
+                (void)fprintf(stderr, "login: session cleanup via /proc: %s; retrying\n",
+                              strerror(errno));
+            reported = 1;
             sleep_retry();
+        } else {
+            /* A successful SIGKILL does not imply immediate exit. Bound
+             * repeated /proc scans even for uninterruptible children. */
+            struct timespec delay = { 0, 100000000L };
+
+            while (nanosleep(&delay, &delay) < 0 && errno == EINTR)
+                ;
+            reported = 0;
+        }
     }
 }
 

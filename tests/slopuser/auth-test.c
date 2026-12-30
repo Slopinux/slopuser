@@ -1113,6 +1113,38 @@ static void test_valid_name(void)
 
 int main(int argc, char **argv)
 {
+    /* A separate QEMU service holds the terminal across the two logouts.
+     * The next getty must revoke even descriptors outside login's tree. */
+    if (argc == 2 && strcmp(argv[1], "watch-tty") == 0) {
+        for (int round = 1; round <= 2; round++) {
+            char path[64], byte;
+            int fd;
+            struct pollfd event;
+
+            if (snprintf(path, sizeof path, "/run/arm%d", round) < 0)
+                return 1;
+            struct stat st;
+            while (stat(path, &st) != 0)
+                (void)sleep(1);
+            fd = open("/dev/ttyS0", O_RDWR | O_NOCTTY | O_NONBLOCK);
+            if (fd < 0 || !isatty(fd))
+                return 1;
+            (void)printf("watcher %d armed pid=%d\n", round, (int)getpid());
+            if (snprintf(path, sizeof path, "/run/ready%d", round) < 0 ||
+                close(open(path, O_CREAT | O_EXCL | O_WRONLY, 0600)) != 0)
+                return 1;
+            event = (struct pollfd){ .fd = fd, .events = 0 };
+            if (poll(&event, 1, 180000) != 1 || !(event.revents & POLLHUP) ||
+                isatty(fd) || read(fd, &byte, 1) != 0 ||
+                write(fd, "X", 1) != -1 || errno != EIO || close(fd) != 0)
+                return 1;
+            (void)printf("watcher %d revoked pid=%d\n", round, (int)getpid());
+            if (snprintf(path, sizeof path, "/run/done%d", round) < 0 ||
+                close(open(path, O_CREAT | O_EXCL | O_WRONLY, 0600)) != 0)
+                return 1;
+        }
+        return 0;
+    }
     /* QEMU login test: leave a new session behind. Report the PID only
      * after setsid succeeds, before the calling shell logs out. */
     if (argc == 2 && strcmp(argv[1], "detach") == 0) {

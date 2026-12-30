@@ -24,8 +24,8 @@ Only verified facts, current state only: replace outdated text, do not add a log
 - `login` supervises the shell and reaps its descendants (slopuser-003).
   2026-12-30: `boot-test-slopuser` and `run-test-logout` passed in KVM,
   including a background job and a detached process after logout and shell
-  SIGKILL. When updating the system pin, adapt the D-188 integration probes
-  in `Slopinux/slopinux`: they currently expect both processes to survive.
+  SIGKILL. The watcher service survives both logouts and verifies revoked
+  descriptors. Cleanup rate-limits `/proc` scans and reports enumeration failures.
 
 - **State:** SYSTEM-TESTED (RAM initramfs and ext4 root)
 - **Implemented:** `getty` prompt on `ttyS0` and, in the VGA image, on `tty1` (D-124), complete terminal baseline reset before every prompt (`reset_terminal`, `TCOON` and IXON-off `TCSANOW` under N_TTY before `TCSAFLUSH`, D-195), `login` strict PBKDF2 verification with constant-time compare, unknown/locked/malformed failures with dummy work and a two-second delay, expired/inactive refusal after a correct password via the shared rule (D-170), root-only `login` journal records, fresh `HOME`/`SHELL`/`USER`/`LOGNAME`/`PATH`/`TERM`/`PWD` (`PATH` = `~/.local/bin`, the system SPAM profile's bin, `/bin`; D-093), `setgroups`/`setgid`/`setuid`, home chdir, controlling-terminal shell exec, getty restart after logout (D-048); the ext4 root image boots the same getty/login and requires credentials before any shell

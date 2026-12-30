@@ -37,7 +37,7 @@ def exercise(vm):
         expect(b"slopsh$ ")
 
     login()
-    for end in (b"logout", b"/bin/kill -9 $$"):
+    for number, end in enumerate((b"logout", b"/bin/kill -9 $$"), 1):
         send(b"slopuser-auth-test detach >detached")
         expect(b"slopsh$ ")
         send(b"sleep 300 &")
@@ -45,6 +45,7 @@ def exercise(vm):
         send(b"echo $! >background")
         expect(b"slopsh$ ")
         send(end)
+        expect(f"session {number} cleared".encode())
         login()
         for path in (b"detached", b"background"):
             send(b"p=$(cat " + path + b'); [ -n "$p" ] && [ ! -d "/proc/$p" ] && echo gone:$p')
@@ -79,11 +80,27 @@ if [ ! -f /etc/shadow ]; then
     mkdir /home
     slopuser add alice
     printf 'test-password\\ntest-password\\n' | slopuser passwd alice
+    round=1
+else
+    round=1
+    if [ -f /run/arm2 ]; then round=2; fi
+    for job in detached background; do
+        pid=$(cat /home/alice/$job)
+        [ -n "$pid" ] && [ ! -d "/proc/$pid" ] || exit 1
+    done
+    until [ -f /run/done$round ]; do sleep 1; done
+    echo "session $round cleared"
+    round=$((round + 1))
+fi
+if [ "$round" -le 2 ]; then
+    echo arm >/run/arm$round
+    until [ -f /run/ready$round ]; do sleep 1; done
 fi
 exec /bin/getty ttyS0
 """)
         # The SDK result service normally powers off when the test service exits.
-        (units / "result.conf").write_text("exec = /bin/sleep\narg = 900\ntype = simple\n")
+        (units / "result.conf").write_text(
+            "exec = /bin/slopuser-auth-test\narg = watch-tty\ntype = simple\nrestart = no\n")
         overlay = Path(temp, "serial.cpio")
         subprocess.run([sys.executable, "sdk/mkcpio.py", tree, overlay], check=True)
         image = Path(temp, "serial.img")
