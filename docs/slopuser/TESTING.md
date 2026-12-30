@@ -77,6 +77,7 @@ STATUS.md for a result from before 2026-12-22 mean [STATUS-ARCHIVE.md](https://g
   `groupdel` and `check` refuse it and change nothing, and the message says when it may be removed. A `del`
   that fails or is killed at that file leaves the account as it was. When no automatic ID is left, the
   message names the file and the command with an ID.
+  `slopuser --help` must work without root, on the standard output and with status 0.
   An existing home directory must be refused, and nothing may change, unless slopuser-002 allows it: an
   empty one of root or of the new ID, or one with files if root names its user ID. The test build cannot
   `chown`, so `SLOPUSER_TEST_HOME_UID` and `SLOPUSER_TEST_HOME_GID` say whose directory it is. An `add` with
