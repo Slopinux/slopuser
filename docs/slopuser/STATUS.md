@@ -121,9 +121,9 @@ Only verified facts, current state only: replace outdated text, do not add a log
 
 ## Next tasks
 
-1. The first release from this repository, 0.1.1. The recipe can be built when `slopcrypto`'s package is in the
-   channel. Then Slopinux/slopinux takes the package
-   ([the steps](https://github.com/Slopinux/slopinux/blob/main/docs/DECENTRALIZATION.md#moving-a-component), D-282).
+1. The release 0.1.2 with the changes since 0.1.1. Its recipe takes the C library from the package `sloplibc`, and it is made with
+   SDK 5 ([D-288](https://github.com/Slopinux/slopinux/blob/main/docs/DECISIONS.md)). An owner sets the tag, signs the package and
+   publishes it in `dev` and `core`, which have 0.1.1.
 2. A full independent review before `passwd` is called production-ready (D-048, D-059).
    It should cover the D-196 signal protection, the attempt state's fail-closed and
    wall-clock limits (D-194), the `slop.rescue` boot (D-077) and the refused shadow

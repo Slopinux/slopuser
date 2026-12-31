@@ -6,7 +6,7 @@ BUILD_FILES += slopauth/vars.mk slopauth/rules.mk
 
 # The version of the next release, only here: no program prints one. 0.1.0 is the package that
 # Slopinux/slopinux makes.
-RELEASE_VERSION  := 0.1.1
+RELEASE_VERSION  := 0.1.2
 RELEASE_PROGRAMS := getty login login-verify passwd slopuser
 # passwd is no command of the package: an image has a copy that is set-user-ID root (D-243).
 RELEASE_LIBEXEC  := passwd
