@@ -571,7 +571,7 @@ int main(int argc, char **argv)
         goto done;
     }
     if (!auth_valid_name(names)) {
-        (void)fprintf(stderr, "%s: invalid user name\n", program);
+        (void)fprintf(stderr, "%s: invalid user name: " AUTH_NAME_RULE "\n", program);
         return 2;
     }
 
